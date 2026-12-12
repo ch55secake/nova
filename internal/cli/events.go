@@ -49,6 +49,7 @@ func (s *eventStream) phase(r *build.Run) error {
 		// The worker has just reserved the workspace. Publish its exact
 		// path before any output that might refer to it.
 		if err := s.emit("workspace", map[string]any{
+			"builder":      r.Builder,
 			"workspace_id": r.Workspace, "platform": r.Platform, "max_jobs": r.MaxJobs,
 			"local_root": r.Root, "remote_root": r.RemoteRoot, "dir": r.Dir,
 		}); err != nil {
@@ -93,6 +94,9 @@ func (s *eventStream) finish(ctx context.Context, r *build.Run, err error) error
 		},
 		"upload":   map[string]int64{"files": r.Upload.Files, "bytes": r.Upload.Bytes},
 		"download": map[string]int64{"files": r.Download.Files, "bytes": r.Download.Bytes},
+	}
+	if r.Builder != "" {
+		fields["builder"] = r.Builder
 	}
 	if r.ExitCode != nil && r.Status != "cancelled" {
 		fields["command_exit_code"] = *r.ExitCode

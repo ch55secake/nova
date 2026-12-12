@@ -50,8 +50,10 @@ explicitly. The builder platform does not determine a cross-compiler's target.
    Versioned paths let an older build finish during an upgrade.
 3. **Reserve.** The worker checks [builder capacity](configuration.md#parallel-builds)
    and acquires a slot and an exclusive workspace lock before any source
-   changes. Hold both through artifact retrieval, including transfers over
-   separate SSH connections.
+   changes. A busy worker signals once and continues waiting. For eligible
+   commands the client also requests a slot on the configured fallback.
+   Only the first reservation receives a file manifest and proceeds to
+   workspace preparation. Hold both locks through artifact retrieval.
 4. **Sync.** Prepare Git metadata and overlay the local files as described
    below. Abort on transfer failure rather than building a partial tree.
 5. **Run.** The worker starts the process, streams output and reports its

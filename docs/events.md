@@ -23,15 +23,20 @@ Read events in order and ignore additional fields and unknown event types.
 | Type | Fields |
 | --- | --- |
 | `phase` | `phase` and `elapsed_ns` since the invocation started. The `preparing` event also includes `builder` and the workload's `argv` array. |
-| `workspace` | `workspace_id`, builder `platform`, job limit at admission (`max_jobs`), absolute `local_root` and `remote_root`, and project-relative working directory `dir`. |
+| `workspace` | Assigned `builder`, `workspace_id`, builder `platform`, job limit at admission (`max_jobs`), absolute `local_root` and `remote_root`, and project-relative working directory `dir`. |
 | `output` | `stream` (`stdout` or `stderr`), `encoding` (`utf8` or `base64`) and `data`. |
 | `artifact` | Project-relative `path` and `size_bytes` for each installed file or directory. |
-| `result` | Final `status`, `exit_code`, `timings_ns`, `upload` and `download`. See below for failure fields. |
+| `result` | Final `status`, `exit_code`, `builder` (if selected), `timings_ns`, `upload` and `download`. See below for failure fields. |
 
 Phases proceed through `preparing`, `queued`, `syncing`, `running` and,
 when requested after success, `retrieving`. The worker reports its workspace
 before `syncing`. A failure can end the stream at any step. Configuration or
 builder selection errors can produce just a `result`.
+
+The `preparing` event names the preferred builder. After
+[overflow](configuration.md#overflow-to-a-second-builder), the `workspace`
+and `result` events name the builder that took the job. The build ID stays
+the same. A result before builder selection can omit `builder`.
 
 Output chunks can contain multiple lines or part of a line. For example:
 

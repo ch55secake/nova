@@ -56,6 +56,9 @@ func TestJSONBuild(t *testing.T) {
 	opts := runOptions{json: true}
 	err := opts.observe(cmd, r, func(streams remote.Streams) error {
 		for _, phase := range []string{build.Queued, build.Syncing, build.Running} {
+			if phase == build.Syncing {
+				r.Builder = "rake"
+			}
 			if err := r.Enter(phase); err != nil {
 				return err
 			}
@@ -93,6 +96,9 @@ func TestJSONBuild(t *testing.T) {
 		case "phase":
 			phases = append(phases, event["phase"].(string))
 		case "workspace":
+			if event["builder"] != "rake" {
+				t.Fatalf("wrong assigned builder: %v", event)
+			}
 			root, remoteRoot = event["local_root"].(string), event["remote_root"].(string)
 			if root != r.Root || remoteRoot != r.RemoteRoot || event["dir"] != r.Dir || event["workspace_id"] != r.Workspace || event["max_jobs"] != 3.0 {
 				t.Fatalf("wrong workspace: %v", event)
@@ -131,7 +137,8 @@ func TestJSONBuild(t *testing.T) {
 	saved, err := store.Get(r.ID)
 	last := events[len(events)-1]
 	times := last["timings_ns"].(map[string]any)
-	if err != nil || last["build_id"] != fmt.Sprint(saved.ID) || last["status"] != "succeeded" || last["exit_code"] != 0.0 ||
+	if err != nil || saved.Builder != "rake" || last["builder"] != saved.Builder ||
+		last["build_id"] != fmt.Sprint(saved.ID) || last["status"] != "succeeded" || last["exit_code"] != 0.0 ||
 		times["execution"] != float64(saved.Execution) || times["total"] != float64(saved.Total) ||
 		last["download"].(map[string]any)["bytes"] != 512.0 {
 		t.Fatalf("result: %v, history: %+v, %v", last, saved, err)

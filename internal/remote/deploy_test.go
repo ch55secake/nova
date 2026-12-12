@@ -18,7 +18,8 @@ func localSSH(t *testing.T) SSH {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	script := `#!/bin/sh
-while [ "$#" -gt 0 ] && [ "$1" != test ]; do shift; done
+while [ "$#" -gt 0 ] && [ "$1" != test ] && [ "$1" != other ]; do shift; done
+if [ "$1" = other ]; then export HOME="$HOME-other"; fi
 shift
 cd "$HOME" || exit 1
 if [ "$1" = rsync ]; then exec "$@"; fi
@@ -34,7 +35,7 @@ exec /bin/sh -c "$*"
 }
 
 const greeting = `#!/bin/sh
-echo '{"protocol":5,"platform":"linux/amd64"}'
+echo '{"protocol":6,"platform":"linux/amd64"}'
 `
 
 func TestWorkerLifecycle(t *testing.T) {
@@ -75,7 +76,7 @@ func TestTruncatedUpload(t *testing.T) {
 
 func TestRejectIncompatibleWorker(t *testing.T) {
 	client := localSSH(t)
-	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":5`, `"protocol":4`, 1)} {
+	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":6`, `"protocol":5`, 1)} {
 		platform := "linux/amd64"
 		if script == greeting {
 			platform = "darwin/arm64"

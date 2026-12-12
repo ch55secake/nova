@@ -6,7 +6,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 5
+const Protocol = 6
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -19,7 +19,22 @@ type Request struct {
 	Argv      []string           `json:"argv"`
 	Source    workspace.Manifest `json:"source"`
 	MaxJobs   int                `json:"max_jobs"` // zero selects automatic capacity
+	Fallback  bool               `json:"fallback,omitempty"`
 	Artifacts []string           `json:"artifacts,omitempty"`
+}
+
+// Busy is sent once, while the worker continues waiting. Only the worker
+// chosen by the client receives the file inventory and can change its tree.
+type Offer string
+
+const (
+	Busy        Offer = "busy"
+	Reserved    Offer = "reserved"
+	Unavailable Offer = "unavailable"
+)
+
+type Prepare struct {
+	Files []string `json:"files"`
 }
 
 // Ready is sent only once the reservation is held and the workspace is

@@ -21,7 +21,7 @@ func (r *reservation) release() {
 	_ = r.slot.Close()
 }
 
-func reserve(ctx context.Context, slots, worktree string, maxJobs int) (*reservation, error) {
+func reserve(ctx context.Context, slots, worktree string, maxJobs int, busy func() error) (*reservation, error) {
 	for _, dir := range []string{slots, worktree} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
@@ -38,6 +38,12 @@ func reserve(ctx context.Context, slots, worktree string, maxJobs int) (*reserva
 		r, err := tryReserve(slots, worktree, limit)
 		if err != nil || r != nil {
 			return r, err
+		}
+		if busy != nil {
+			if err := busy(); err != nil {
+				return nil, err
+			}
+			busy = nil
 		}
 		select {
 		case <-ctx.Done():

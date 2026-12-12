@@ -60,6 +60,33 @@ stay fixed. Use `--max-jobs auto` to remove the override. Use the same setting
 on clients sharing a builder account; each invocation applies its own limit
 to the shared slots.
 
+### Overflow to a second builder
+
+```sh
+nova builders add rake
+nova builders set aegis --fallback rake
+nova builders show aegis
+```
+
+With Aegis as the default, Nova tries Aegis first. Only when all its slots
+are occupied does Nova immediately ask Rake for a slot too. If both are
+busy, the first to reserve a slot wins. Nova releases the other reservation
+before sending files. The command runs once. `nova history` shows where it ran.
+
+Use `nova -b aegis …` to pin a command that depends on a particular OS.
+Commands that retrieve artifacts stay on the original builder so a Linux
+executable cannot replace a macOS binary. `--no-artifacts` allows overflow
+again.
+
+Choose a fallback with the tools and dependencies your commands require.
+If the fallback is unreachable or lacks the requested executable on its
+PATH, Nova keeps waiting for the primary. It does not inspect nested commands,
+retry failed builds or follow another fallback from Rake.
+
+```sh
+nova builders set aegis --fallback=''    # disable overflow
+```
+
 ## Working files
 
 Nova uses the nearest `nova.toml` or Git worktree root, falling back to the
@@ -138,8 +165,9 @@ the registered name, even if you've since removed the builder. Use `show`
 to see the full worktree path, relative working directory, Git revision and
 dirty state, builder platform, command, result and retrieved artifacts.
 
-Queue time measures the wait for the workspace and builder slot. Execution
-time measures the command on the builder. Sync and retrieval are timed on
+Queue time measures the wait for the workspace and builder slot, including
+connecting to a fallback if it wins. Execution time measures the command
+on the builder. Sync and retrieval are timed on
 the client. Total time also includes scanning, SSH setup and worker deployment.
 Upload and download count regular files and new file data reported by rsync,
 excluding reused blocks, Git objects and SSH overhead. Artifact sizes include

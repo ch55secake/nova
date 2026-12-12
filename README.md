@@ -43,12 +43,14 @@ limit](docs/configuration.md#parallel-builds) from its CPUs and memory.
 nova builders add rake
 nova -b rake uname -sm
 
+# Let Rake take commands when Aegis is full
+nova builders set aegis --fallback rake
+
 # Pass flags through to Cargo and its test runner
 nova cargo test --release -- --nocapture
 
-# Reuse remote dependencies and bring back the built site
-nova npm ci
-nova run --artifact dist -- npm run build
+# Install dependencies and build the site in the same workspace
+nova run --artifact dist -- sh -c 'npm ci && npm run build'
 
 # Run tests remotely and filter failures locally
 nova go test -json ./... | jq 'select(.Action == "fail")'
