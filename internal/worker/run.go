@@ -63,7 +63,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("prepare workspace: %w", err)
 	}
-	ready.Queue = waited
+	ready.Root, ready.Queue = root, waited
 	enc := json.NewEncoder(out)
 	if err := enc.Encode(ready); err != nil {
 		return err
@@ -109,7 +109,8 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			code = 127
 		}
-		if _, err := fmt.Fprintf(cmd.Stderr, "nova: start command: %v\n", err); err != nil {
+		message := fmt.Sprintf("nova: start command: %v\n", err)
+		if err := send(Event{Type: "diagnostic", Data: []byte(message)}); err != nil {
 			return err
 		}
 		return send(Event{Type: "exit", Code: code, Execution: time.Since(started)})

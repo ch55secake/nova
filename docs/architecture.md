@@ -129,12 +129,12 @@ permissions and reject paths that escape either root.
 
 ## Output and history
 
-In terminal mode, stream the command's stdout and stderr separately and send
-Nova diagnostics to stderr. In `--json` mode, stdout carries only NDJSON
-events. Keep this public interface independent of the worker protocol.
-Include a build ID, phase transitions, tagged output chunks, artifact paths
-and a terminal result. Report both workspace roots so Caelum can resolve
-diagnostics without Nova rewriting compiler output.
+In terminal mode, the CLI streams the command's stdout and stderr separately.
+In `--json` mode, stdout carries only [NDJSON build events](events.md).
+The CLI versions this public format independently of the worker protocol.
+The worker reports the reserved workspace root so consumers can map
+diagnostics to the local worktree without Nova rewriting compiler output.
+Nova and transport diagnostics go to stderr in both modes.
 
 The CLI records [local history](configuration.md#local-build-history) using
 `database/sql`, `modernc.org/sqlite` and WAL mode. Each phase transition
