@@ -26,3 +26,18 @@ jobs:
       targets: >-
         [{"goos":"darwin","goarch":"amd64"},{"goos":"darwin","goarch":"arm64"},
          {"goos":"linux","goarch":"amd64"},{"goos":"linux","goarch":"arm64"}]
+
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Trigger Homebrew formula update
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set HOMEBREW_TAP_TOKEN with Actions write access to ch55secake/homebrew-tap, then rerun this failed job."
+            exit 1
+          fi
+          gh workflow run update-nova.yml --repo ch55secake/homebrew-tap --ref main
