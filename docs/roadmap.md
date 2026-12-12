@@ -1,14 +1,13 @@
 # Nova roadmap
 
-The CLI supports local builder registration, default selection, SSH diagnostics
-and on-demand worker deployment. Aegis and Rake both ran their platform's
-worker and reused it on a second invocation.
+The CLI registers builders, probes SSH environments and deploys workers on
+demand. Commands run in temporary workspaces with project-relative working
+directories, live output, exit status propagation and process group cancellation.
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
 | Milestone | Done when |
 | --- | --- |
-| Execution | Preserve arguments, relative working directory, separate output streams and exit status. Ctrl+C and SSH disconnects leave no running compiler or stuck reservation. |
 | Workspace sync | Build unpublished commits and uncommitted changes, including renames and deletions. Reuse warm caches and isolate linked Git worktrees. |
 | Artifact retrieval | Return only the requested files or directories after success. Report missing outputs and reject destinations outside the project. |
 | Local history | Query SQLite records for simultaneous runs, including phase timings, transfer sizes and failed or interrupted builds. |

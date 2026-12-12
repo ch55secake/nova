@@ -13,8 +13,9 @@ import (
 
 func New(version string) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "nova",
-		Short:         "Manage remote build machines",
+		Use:           "nova [flags] [command [args...]]",
+		Short:         "Run commands on remote build machines",
+		Args:          cobra.ArbitraryArgs,
 		Version:       version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -22,8 +23,10 @@ func New(version string) *cobra.Command {
 	root.SetVersionTemplate("nova {{.Version}}\n")
 	root.SetOut(os.Stdout)
 	root.CompletionOptions.DisableDefaultCmd = true
-	var path string
+	var path, selected string
 	root.PersistentFlags().StringVar(&path, "config", "", "path to user config.toml")
+	root.PersistentFlags().StringVarP(&selected, "builder", "b", "", "builder name")
+	root.Flags().SetInterspersed(false)
 	var c config.Config
 	root.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
 		if path == "" {
@@ -89,7 +92,7 @@ func New(version string) *cobra.Command {
 		case "show":
 			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %d\nDefault: %t\n", name, b.Host, b.MaxJobs, name == c.Default)
 			return nil
-		case "test", "doctor":
+		case "test":
 			return probe(cmd, b.Host)
 		case "deploy":
 			return deploy(cmd, b.Host)
@@ -110,20 +113,47 @@ func New(version string) *cobra.Command {
 		&cobra.Command{Use: "test NAME", Short: "Check SSH and remote tools", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "deploy NAME", Short: "Install or verify the on-demand worker", Args: cobra.ExactArgs(1), RunE: existing},
 	)
-	var selected string
+	resolve := func() (config.Builder, error) {
+		name := selected
+		if name == "" {
+			name = c.Default
+		}
+		if name == "" {
+			return config.Builder{}, fmt.Errorf("no default builder; register one or specify --builder NAME")
+		}
+		b, ok := c.Builders[name]
+		if !ok {
+			return config.Builder{}, fmt.Errorf("unknown builder %q; run nova builders list", name)
+		}
+		return b, nil
+	}
 	doctor := &cobra.Command{
 		Use: "doctor", Short: "Check the selected builder over SSH", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if selected == "" {
-				selected = c.Default
+			b, err := resolve()
+			if err != nil {
+				return err
 			}
-			if selected == "" {
-				return fmt.Errorf("no default builder; register one or specify --builder NAME")
-			}
-			return existing(cmd, []string{selected})
+			return probe(cmd, b.Host)
 		},
 	}
-	doctor.Flags().StringVarP(&selected, "builder", "b", "", "builder name")
-	root.AddCommand(builders, doctor)
+	root.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		b, err := resolve()
+		if err != nil {
+			return err
+		}
+		return runCommand(cmd, b.Host, args)
+	}
+	run := &cobra.Command{
+		Use:   "run [flags] -- command [args...]",
+		Short: "Run a command in a temporary directory on the builder",
+		Args:  cobra.MinimumNArgs(1),
+		RunE:  root.RunE,
+	}
+	run.Flags().SetInterspersed(false)
+	root.AddCommand(builders, doctor, run)
 	return root
 }
