@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 )
 
 const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
 
-func (s SSH) sync(ctx context.Context, root string, req worker.Request, enc *json.Encoder, dec *json.Decoder) error {
+func (s SSH) sync(ctx context.Context, run *build.Run, req worker.Request, enc *json.Encoder, dec *json.Decoder) error {
 	if err := enc.Encode(req); err != nil {
 		return fmt.Errorf("send request to %s: %w", s.Host, err)
 	}
@@ -20,13 +23,15 @@ func (s SSH) sync(ctx context.Context, root string, req worker.Request, enc *jso
 	if err := dec.Decode(&ready); err != nil {
 		return fmt.Errorf("reserve workspace on %s: %w", s.Host, err)
 	}
+	run.Queue = ready.Queue
+	run.Enter(build.Syncing)
 	dest := s.Host + ":" + req.Source.Path() + "/"
 	if ready.NeedGit {
 		// Use a private ref on the builder, never a configured Git remote.
 		// Git negotiates missing objects, including unpublished local commits.
 		git := exec.CommandContext(ctx, "git", "push", "--quiet", "--no-verify", "--no-signed",
 			"--no-follow-tags", "--recurse-submodules=no", dest+".git", "+"+req.Source.Head+":refs/nova/source")
-		git.Dir = root
+		git.Dir = run.Root
 		git.Env = append(os.Environ(), "GIT_SSH_COMMAND="+transferSSH)
 		git.Stderr = s.Stderr
 		if err := git.Run(); err != nil {
@@ -37,16 +42,16 @@ func (s SSH) sync(ctx context.Context, root string, req worker.Request, enc *jso
 	// on dangling targets. Pass relative paths directly in bounded batches.
 	// -c catches same-size edits within one timestamp tick.
 	for files := req.Source.Files; len(files) > 0; {
-		args := []string{"-lptcR", "-e", transferSSH}
+		args := []string{"-lptcR", "--stats", "-e", transferSSH}
 		for size := 0; len(files) > 0 && size < 128*1024; {
 			args = append(args, "./"+files[0])
 			size += len(files[0]) + 16
 			files = files[1:]
 		}
 		rsync := exec.CommandContext(ctx, "rsync", append(args, dest)...)
-		rsync.Dir = root
+		rsync.Dir = run.Root
 		rsync.Stderr = s.Stderr
-		if err := rsync.Run(); err != nil {
+		if err := transfer(rsync, &run.Upload); err != nil {
 			return fmt.Errorf("sync files to %s: %w", s.Host, err)
 		}
 	}
@@ -54,4 +59,29 @@ func (s SSH) sync(ctx context.Context, root string, req worker.Request, enc *jso
 		return fmt.Errorf("start command on %s: %w", s.Host, err)
 	}
 	return nil
+}
+
+// Both rsync and macOS openrsync report literal (unmatched) file data.
+// Count payload bytes, excluding protocol traffic and reused blocks.
+func transfer(cmd *exec.Cmd, total *build.Transfer) error {
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	stats, err := cmd.Output()
+	for line := range strings.Lines(string(stats)) {
+		label, value, ok := strings.Cut(line, ": ")
+		if !ok {
+			continue
+		}
+		number, _, _ := strings.Cut(strings.TrimSpace(value), " ")
+		n, err := strconv.ParseInt(strings.ReplaceAll(number, ",", ""), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch label {
+		case "Number of files transferred", "Number of regular files transferred":
+			total.Files += n
+		case "Literal data", "Unmatched data":
+			total.Bytes += n
+		}
+	}
+	return err
 }

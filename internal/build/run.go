@@ -1,0 +1,101 @@
+// Package build tracks one invocation independently of its output and storage.
+package build
+
+import (
+	"context"
+	"time"
+)
+
+const (
+	Preparing  = "preparing"
+	Queued     = "queued"
+	Syncing    = "syncing"
+	Running    = "running"
+	Retrieving = "retrieving"
+)
+
+type Transfer struct {
+	Files int64
+	Bytes int64
+}
+
+type Artifact struct {
+	Path string
+	Size int64
+}
+
+type Run struct {
+	ID        int64
+	Started   time.Time
+	Project   string
+	Root      string
+	Dir       string
+	Workspace string
+	Builder   string
+	Platform  string
+	Branch    string
+	Head      string
+	Dirty     bool
+	Argv      []string
+
+	Status      string
+	FailedPhase string
+	ExitCode    *int
+	Queue       time.Duration
+	Sync        time.Duration
+	Execution   time.Duration
+	Retrieval   time.Duration
+	Total       time.Duration
+	Upload      Transfer
+	Download    Transfer
+	Artifacts   []Artifact
+
+	OnChange func(*Run)
+	phaseAt  time.Time
+}
+
+func (r *Run) Enter(phase string) {
+	now := time.Now()
+	elapsed := now.Sub(r.phaseAt)
+	switch r.Status {
+	case Queued:
+		// When a reservation succeeds the worker reports the actual lock
+		// wait, excluding connection setup and workspace preparation.
+		if phase != Syncing {
+			r.Queue = elapsed
+		}
+	case Syncing:
+		r.Sync = elapsed
+	case Running:
+		// Use the worker's process duration when it returned a result.
+		// On disconnect we only know the time observed by the client.
+		if r.Execution == 0 {
+			r.Execution = elapsed
+		}
+	case Retrieving:
+		r.Retrieval = elapsed
+	}
+	r.Total = now.Sub(r.Started)
+	r.Status, r.phaseAt = phase, now
+	if r.OnChange != nil {
+		r.OnChange(r)
+	}
+}
+
+func (r *Run) Finish(ctx context.Context, err error, interrupted bool) {
+	status := "succeeded"
+	switch {
+	case ctx.Err() != nil:
+		status = "cancelled"
+		code := 130
+		r.ExitCode = &code
+	case interrupted:
+		status = "interrupted"
+	case err != nil:
+		status = "failed"
+	}
+	if status != "succeeded" {
+		r.FailedPhase = r.Status
+	}
+	r.Enter(status)
+}

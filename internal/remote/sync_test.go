@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
@@ -33,6 +34,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		}
 		return strings.TrimSpace(string(out))
 	}
+	var result build.Run
 	run := func(cwd, script string) string {
 		t.Helper()
 		project, err := workspace.Scan(t.Context(), cwd)
@@ -45,7 +47,8 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		}
 		var out, stderr bytes.Buffer
 		client.Stderr = &stderr
-		code, err := client.execute(t.Context(), d, req, project.Root, &out)
+		result = build.Run{Started: time.Now(), Root: project.Root}
+		code, err := client.execute(t.Context(), d, req, &result, &out)
 		if err != nil || code != 0 {
 			t.Fatalf("run %q: %v, status %d, stderr: %s", script, err, code, stderr.String())
 		}
@@ -80,6 +83,9 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		git rev-parse HEAD
 	`); got != first {
 		t.Fatalf("remote HEAD %q, want %q", got, first)
+	}
+	if result.Upload.Files != 4 || result.Upload.Bytes == 0 {
+		t.Fatalf("cold upload: %+v", result.Upload)
 	}
 
 	// Keep both mtime and size unchanged while changing the file's content.
@@ -116,6 +122,9 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		test "$(cat input)" = one
 	`)
 	run(dir, `test -f target/cache; test ! -e input`)
+	if result.Upload != (build.Transfer{}) {
+		t.Fatalf("unchanged upload: %+v", result.Upload)
+	}
 
 	// A failure after reservation must not execute stale source or leave a
 	// lock that blocks the next invocation.
@@ -133,8 +142,12 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 			Protocol: worker.Protocol, MaxJobs: 1, Source: project.Source,
 			Argv: []string{"touch", "target/should-not-run"},
 		}
-		if _, err := client.execute(t.Context(), d, req, project.Root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+		r := &build.Run{Started: time.Now(), Root: project.Root}
+		if _, err := client.execute(t.Context(), d, req, r, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
 			t.Fatalf("expected rsync failure, got %v", err)
+		}
+		if r.Status != build.Syncing || r.ExitCode != nil {
+			t.Fatalf("failed upload: %+v", r)
 		}
 	})
 	run(dir, `test ! -e target/should-not-run`)

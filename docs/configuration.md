@@ -89,3 +89,32 @@ Downloads are staged before installation. Files replace their local counterparts
 directories merge without deleting unrelated local files. Executable bits and
 relative symlinks inside bundles are preserved. Requested paths cannot traverse
 symlinks, use `..` or address Git metadata.
+
+## Local build history
+
+```sh
+nova history                            # 20 most recent builds, newest first
+nova history --project nova -b aegis -n 5
+nova history show 42                    # use an ID from the list
+```
+
+`--project` matches the project root's directory name. `--builder` matches
+the registered name, even if you've since removed the builder. Use `show`
+to see the full worktree path, relative working directory, Git revision and
+dirty state, builder platform, command, result and retrieved artifacts.
+
+Queue time measures the wait for the workspace and builder slot. Execution
+time measures the command on the builder. Sync and retrieval are timed on
+the client. Total time also includes scanning, SSH setup and worker deployment.
+Upload and download count regular files and new file data reported by rsync,
+excluding reused blocks, Git objects and SSH overhead. Artifact sizes include
+reused files, so a warm build can return a binary with zero bytes downloaded.
+
+A failed retrieval can follow a successful command. Check the failure phase
+alongside the command exit code. Ctrl+C marks a build `cancelled`. If the
+connection drops during execution or the client disappears, the build is
+marked `interrupted`. After a client crash, timings reflect the last recorded
+phase transition.
+
+Nova keeps history in `~/.nova/history.db` on the client. It stores the
+command arguments, but no environment variables or command output.

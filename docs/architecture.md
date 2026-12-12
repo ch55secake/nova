@@ -17,6 +17,8 @@ nova builders default aegis
 nova make cli
 nova -b rake cargo build --release
 nova run -- npm run build
+nova history --project nova -b aegis
+nova history show 42
 nova run --json -- cargo test -- --nocapture
 ```
 
@@ -134,9 +136,9 @@ Include a build ID, phase transitions, tagged output chunks, artifact paths
 and a terminal result. Report both workspace roots so Caelum can resolve
 diagnostics without Nova rewriting compiler output.
 
-The CLI owns a local SQLite database using `database/sql`, `modernc.org/sqlite`
-and WAL mode for concurrent clients. Record builder and platform, workspace,
-Git revision and dirty state, command and working directory, phase timings,
-transfer totals, artifacts, exit status and failure phase. Distinguish
-cancelled and interrupted builds from command failures. Leave full logs
-opt-in and omit environment variables by default.
+The CLI records [local history](configuration.md#local-build-history) using
+`database/sql`, `modernc.org/sqlite` and WAL mode. Each phase transition
+updates the same build ID in a short write. The worker reports lock wait
+and process duration, so these measurements don't depend on clock agreement
+between the client and builder. Active rows carry the local client's PID.
+When opening history, Nova marks rows whose client has exited as interrupted.

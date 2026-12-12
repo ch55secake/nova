@@ -1,0 +1,111 @@
+package history
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ch55secake/nova/internal/build"
+)
+
+func TestConcurrentBuilds(t *testing.T) {
+	t.Setenv("HOME", filepath.Join(t.TempDir(), "client ?#1"))
+	const clients = 8
+	var wg sync.WaitGroup
+	for i := range clients {
+		wg.Go(func() {
+			store, err := Open()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = store.Close() }()
+			r := build.Run{
+				Started: time.Now(), Project: "app", Builder: fmt.Sprintf("builder%d", i%2),
+				Argv: []string{"make", "two words", "", fmt.Sprint(i)}, Status: build.Running,
+			}
+			if err := store.Save(&r); err != nil {
+				t.Error(err)
+				return
+			}
+			id := r.ID
+			r.Status = "succeeded"
+			r.ExitCode = new(int)
+			r.Download = build.Transfer{Files: 1, Bytes: 1024}
+			r.Artifacts = []build.Artifact{{Path: "target/test", Size: 2048}}
+			r.Execution = 1234 * time.Millisecond
+			if err := store.Save(&r); err != nil {
+				t.Error(err)
+				return
+			}
+			got, err := store.Get(id)
+			if err != nil || got.Status != "succeeded" || got.ExitCode == nil || *got.ExitCode != 0 ||
+				!slices.Equal(got.Argv, r.Argv) || !slices.Equal(got.Artifacts, r.Artifacts) ||
+				got.Execution != r.Execution || got.Download != r.Download || !got.Started.Equal(r.Started) {
+				t.Errorf("record %d: %+v, %v", id, got, err)
+			}
+		})
+	}
+	wg.Wait()
+	store, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	runs, err := store.List(Filter{Limit: 20})
+	if err != nil || len(runs) != clients {
+		t.Fatalf("got %d builds: %v", len(runs), err)
+	}
+	filtered, err := store.List(Filter{Builder: "builder1", Project: "app", Limit: 2})
+	if err != nil || len(filtered) != 2 || filtered[0].ID <= filtered[1].ID ||
+		filtered[0].Builder != "builder1" || filtered[1].Builder != "builder1" {
+		t.Fatalf("filtered list: %+v, %v", filtered, err)
+	}
+	var mode string
+	if err := store.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode: %s, %v", mode, err)
+	}
+	info, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".nova", "history.db"))
+	if err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("history permissions: %v, %v", info, err)
+	}
+}
+
+func TestRecoverInterrupted(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	first, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	active := build.Run{Started: time.Now(), Status: build.Running}
+	stale := build.Run{Started: time.Now(), Status: build.Syncing}
+	for _, r := range []*build.Run{&active, &stale} {
+		if err := first.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exited := exec.Command("true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.db.Exec("UPDATE builds SET pid = ? WHERE id = ?", exited.Process.Pid, stale.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Close() }()
+	if got, err := second.Get(active.ID); err != nil || got.Status != build.Running || got.Total <= 0 {
+		t.Fatalf("active: %+v, %v", got, err)
+	}
+	if got, err := first.Get(stale.ID); err != nil || got.Status != "interrupted" || got.FailedPhase != build.Syncing || got.ExitCode != nil {
+		t.Fatalf("interrupted: %+v, %v", got, err)
+	}
+}

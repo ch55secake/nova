@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
@@ -18,6 +19,7 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	src := workspace.Manifest{ID: strings.Repeat("c", 64), Dir: "subdir"}
+	var result build.Run
 	run := func(script string, outputs ...string) (int, error) {
 		t.Helper()
 		req := worker.Request{
@@ -26,7 +28,8 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 		}
 		var stdout, stderr bytes.Buffer
 		client.Stderr = &stderr
-		code, err := client.execute(ctx, d, req, root, &stdout)
+		result = build.Run{Started: time.Now(), Root: root}
+		code, err := client.execute(ctx, d, req, &result, &stdout)
 		if stdout.Len() != 0 || stderr.Len() != 0 {
 			t.Logf("stdout: %q, stderr: %q", stdout.String(), stderr.String())
 		}
@@ -51,6 +54,10 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	`, bundle, "target/out")
 	if err != nil || code != 0 {
 		t.Fatalf("retrieve: %d, %v", code, err)
+	}
+	if result.Download.Files != 2 || result.Download.Bytes != 11 || len(result.Artifacts) != 2 ||
+		result.Artifacts[0].Size != 3 || result.Artifacts[1].Size != 8 {
+		t.Fatalf("download: %+v, artifacts: %+v", result.Download, result.Artifacts)
 	}
 	checkFile("target/out", "selected")
 	checkFile(bundle+"/current", "app")
@@ -78,6 +85,9 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	checkFile("target/out", "selected")
 	if _, err := run("true", "target/out", "missing"); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("missing output: %v", err)
+	}
+	if result.Status != build.Retrieving || result.ExitCode == nil || *result.ExitCode != 0 || len(result.Artifacts) > 0 {
+		t.Fatalf("missing artifact: %+v", result)
 	}
 	checkFile("target/out", "selected")
 

@@ -46,7 +46,7 @@ func TestUnbornRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := project.Source
-	if !m.Git || m.Head != "" || m.Dir != "apps/cli" {
+	if !m.Git || m.Head != "" || m.Dir != "apps/cli" || project.Dirty || project.Branch == "" {
 		t.Fatalf("initial worktree: %+v", m)
 	}
 	if err := os.WriteFile(filepath.Join(root, "apps", "nova.toml"), nil, 0o600); err != nil {
@@ -57,7 +57,7 @@ func TestUnbornRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := nested.Source
-	if !sub.Git || sub.Dir != "cli" || sub.ID == m.ID || !slices.Equal(sub.Files, []string{"nova.toml"}) {
+	if !sub.Git || sub.Dir != "cli" || sub.ID == m.ID || !nested.Dirty || !slices.Equal(sub.Files, []string{"nova.toml"}) {
 		t.Fatalf("nested project: %+v", sub)
 	}
 }

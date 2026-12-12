@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -33,6 +32,8 @@ func (m Manifest) Path() string {
 type Project struct {
 	Root      string   `toml:"-"`
 	Source    Manifest `toml:"-"`
+	Branch    string   `toml:"-"`
+	Dirty     bool     `toml:"-"`
 	Sync      struct{ Exclude []string }
 	Artifacts []struct {
 		Command []string
@@ -74,10 +75,24 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 		if err != nil {
 			return nil, err
 		}
-		m.Head, err = git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD")
-		var exit *exec.ExitError
-		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		// Read the revision and working state together without refreshing
+		// the index on disk or walking the upstream commit history.
+		status, err := git(ctx, root, "--no-optional-locks", "status", "--porcelain=v2", "-z",
+			"--branch", "--no-ahead-behind", "--untracked-files=normal", "--", ".")
+		if err != nil {
 			return nil, err
+		}
+		for record := range strings.SplitSeq(status, "\x00") {
+			if head, ok := strings.CutPrefix(record, "# branch.oid "); ok && head != "(initial)" {
+				m.Head = head
+			}
+			if branch, ok := strings.CutPrefix(record, "# branch.head "); ok && branch != "(detached)" {
+				project.Branch = branch
+			}
+			if record != "" && !strings.HasPrefix(record, "# ") {
+				project.Dirty = true
+				break
+			}
 		}
 		paths, err := git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
 		if err != nil {

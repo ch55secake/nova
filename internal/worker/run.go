@@ -47,6 +47,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	root := filepath.Join(home, req.Source.Path())
 	// A second invocation for the same workspace must not occupy a builder
 	// slot while waiting for the first invocation to finish.
+	queued := time.Now()
 	lock, err := acquire(ctx, filepath.Dir(root), 1)
 	if err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
@@ -57,10 +58,12 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("reserve builder: %w", err)
 	}
 	defer func() { _ = slot.Close() }()
+	waited := time.Since(queued)
 	ready, err := prepare(ctx, root, req.Source)
 	if err != nil {
 		return fmt.Errorf("prepare workspace: %w", err)
 	}
+	ready.Queue = waited
 	enc := json.NewEncoder(out)
 	if err := enc.Encode(ready); err != nil {
 		return err
@@ -100,6 +103,7 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		code := 126
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -108,26 +112,27 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		if _, err := fmt.Fprintf(cmd.Stderr, "nova: start command: %v\n", err); err != nil {
 			return err
 		}
-		return send(Event{Type: "exit", Code: code})
+		return send(Event{Type: "exit", Code: code, Execution: time.Since(started)})
 	}
 	err := wait(ctx, cmd)
-	code := 0
+	result := Event{Type: "exit", Execution: time.Since(started)}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		code = exit.ExitCode()
+		result.Code = exit.ExitCode()
 		if status := exit.Sys().(syscall.WaitStatus); status.Signaled() {
-			code = 128 + int(status.Signal())
+			result.Code = 128 + int(status.Signal())
 		}
 	} else if err != nil {
 		return err
 	}
-	if code != 0 || len(req.Artifacts) == 0 {
-		return send(Event{Type: "exit", Code: code})
+	if result.Code != 0 || len(req.Artifacts) == 0 {
+		return send(result)
 	}
 	if err := checkOutputs(root, req.Artifacts); err != nil {
-		return send(Event{Type: "artifact_error", Data: []byte(err.Error())})
+		result.Type, result.Data = "artifact_error", []byte(err.Error())
+		return send(result)
 	}
-	if err := send(Event{Type: "exit"}); err != nil {
+	if err := send(result); err != nil {
 		return err
 	}
 	// The client uses a separate rsync connection. Keep the workspace
