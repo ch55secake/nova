@@ -17,17 +17,21 @@ func (code ExitCode) Error() string {
 	return fmt.Sprintf("command exited with status %d", code)
 }
 
-func runCommand(cmd *cobra.Command, builder config.Builder, argv []string) error {
+func runCommand(cmd *cobra.Command, builder config.Builder, argv, artifacts []string, noArtifacts bool) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	root, source, err := workspace.Scan(cmd.Context(), cwd)
+	project, err := workspace.Scan(cmd.Context(), cwd)
 	if err != nil {
 		return fmt.Errorf("scan working tree: %w", err)
 	}
+	outputs, err := project.Outputs(argv, artifacts, noArtifacts)
+	if err != nil {
+		return err
+	}
 	client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
-	code, err := client.Run(cmd.Context(), argv, root, source, builder.MaxJobs, cmd.OutOrStdout())
+	code, err := client.Run(cmd.Context(), argv, project, outputs, builder.MaxJobs, cmd.OutOrStdout())
 	if err != nil {
 		return err
 	}

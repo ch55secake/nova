@@ -16,15 +16,15 @@ import (
 
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
-func (s SSH) Run(ctx context.Context, argv []string, root string, source workspace.Manifest, maxJobs int, stdout io.Writer) (int, error) {
+func (s SSH) Run(ctx context.Context, argv []string, project *workspace.Project, outputs []string, maxJobs int, stdout io.Writer) (int, error) {
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
 	if err != nil {
 		return 0, err
 	}
-	req := worker.Request{Protocol: worker.Protocol, Argv: argv, Source: source, MaxJobs: maxJobs}
-	return s.execute(ctx, d, req, root, stdout)
+	req := worker.Request{Protocol: worker.Protocol, Argv: argv, Source: project.Source, MaxJobs: maxJobs, Artifacts: outputs}
+	return s.execute(ctx, d, req, project.Root, stdout)
 }
 
 func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, root string, stdout io.Writer) (int, error) {
@@ -61,6 +61,10 @@ func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, root
 	if streamErr == nil {
 		code, streamErr = receive(dec, stdout, s.Stderr)
 	}
+	if streamErr == nil && code == 0 && len(req.Artifacts) > 0 {
+		streamErr = s.retrieve(ctx, root, req.Source.Path(), req.Artifacts)
+		_ = in.Close()
+	}
 	if streamErr != nil {
 		cancel()
 	}
@@ -94,6 +98,8 @@ func receive(dec *json.Decoder, stdout, stderr io.Writer) (int, error) {
 			dst = stdout
 		case "stderr":
 			dst = stderr
+		case "artifact_error":
+			return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
 		case "exit":
 			if event.Code < 0 || event.Code > 255 {
 				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)

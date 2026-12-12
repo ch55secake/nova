@@ -30,23 +30,41 @@ func (m Manifest) Path() string {
 	return ".nova/workspaces/" + m.ID + "/src"
 }
 
-func Scan(ctx context.Context, cwd string) (string, Manifest, error) {
-	var m Manifest
+type Project struct {
+	Root      string   `toml:"-"`
+	Source    Manifest `toml:"-"`
+	Sync      struct{ Exclude []string }
+	Artifacts []struct {
+		Command []string
+		Paths   []string
+	}
+}
+
+func Scan(ctx context.Context, cwd string) (*Project, error) {
 	cwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return "", m, err
+		return nil, err
 	}
 	root, isGit, err := projectRoot(cwd)
 	if err != nil {
-		return "", m, err
+		return nil, err
 	}
+	project := &Project{Root: root}
+	data, err := os.ReadFile(filepath.Join(root, "nova.toml"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err := toml.Unmarshal(data, project); err != nil {
+		return nil, fmt.Errorf("parse nova.toml: %w", err)
+	}
+	m := &project.Source
 	m.Dir, err = filepath.Rel(root, cwd)
 	if err != nil {
-		return "", m, err
+		return nil, err
 	}
 	host, err := os.Hostname()
 	if err != nil {
-		return "", m, err
+		return nil, err
 	}
 	m.Git = isGit
 	var listed map[string]bool
@@ -54,16 +72,16 @@ func Scan(ctx context.Context, cwd string) (string, Manifest, error) {
 	if m.Git {
 		repository, err = git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil {
-			return "", m, err
+			return nil, err
 		}
 		m.Head, err = git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD")
 		var exit *exec.ExitError
 		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-			return "", m, err
+			return nil, err
 		}
 		paths, err := git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
 		if err != nil {
-			return "", m, err
+			return nil, err
 		}
 		// Walk only parents of listed files. This avoids walking ignored build
 		// trees and never follows a directory replaced by a symlink locally.
@@ -77,8 +95,8 @@ func Scan(ctx context.Context, cwd string) (string, Manifest, error) {
 	}
 	key := fmt.Sprintf("%s\x00%d\x00%s\x00%s", host, os.Getuid(), repository, root)
 	m.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	m.Files, err = files(ctx, root, listed)
-	return root, m, err
+	m.Files, err = files(ctx, root, listed, project.Sync.Exclude)
+	return project, err
 }
 
 func projectRoot(cwd string) (string, bool, error) {
@@ -124,20 +142,10 @@ func git(ctx context.Context, root string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-func files(ctx context.Context, root string, listed map[string]bool) ([]string, error) {
-	var config struct {
-		Sync struct{ Exclude []string }
-	}
-	data, err := os.ReadFile(filepath.Join(root, "nova.toml"))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	if err := toml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("parse nova.toml: %w", err)
-	}
-	patterns := append([]string{".git", ".nova", ".ssh", ".DS_Store", ".env", ".env.*", "target/", "node_modules/"}, config.Sync.Exclude...)
+func files(ctx context.Context, root string, listed map[string]bool, exclude []string) ([]string, error) {
+	patterns := append([]string{".git", ".nova", ".nova-artifacts-*/", ".ssh", ".DS_Store", ".env", ".env.*", "target/", "node_modules/"}, exclude...)
 	var paths []string
-	err = fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path == "." {
 			return err
 		}

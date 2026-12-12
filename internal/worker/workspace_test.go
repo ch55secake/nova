@@ -2,12 +2,67 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ch55secake/nova/internal/workspace"
 )
+
+func TestWorkspaceHeldThroughRetrieval(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	in, control := io.Pipe()
+	out, events := io.Pipe()
+	defer func() { _ = control.Close() }()
+	defer func() { _ = out.Close() }()
+	done := make(chan error, 1)
+	go func() {
+		err := Serve(ctx, in, events)
+		_ = events.CloseWithError(err)
+		done <- err
+	}()
+	req := Request{
+		Protocol: Protocol, MaxJobs: 1, Source: workspace.Manifest{ID: strings.Repeat("d", 64), Dir: "."},
+		Argv: []string{"touch", "output"}, Artifacts: []string{"output"},
+	}
+	send, recv := json.NewEncoder(control), json.NewDecoder(out)
+	if err := send.Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := recv.Decode(&Ready{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := send.Encode(Start{Synced: true}); err != nil {
+		t.Fatal(err)
+	}
+	var event Event
+	if err := recv.Decode(&event); err != nil || event.Type != "exit" || event.Code != 0 {
+		t.Fatalf("exit: %+v, %v", event, err)
+	}
+	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
+	queued, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer stop()
+	if _, err := acquire(queued, dir, 1); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("workspace available during retrieval: %v", err)
+	}
+	_ = control.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquire(ctx, dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+}
 
 func TestReservationCapacity(t *testing.T) {
 	dir := t.TempDir()

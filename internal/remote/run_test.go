@@ -74,6 +74,9 @@ func TestExecution(t *testing.T) {
 	t.Run("working tree", func(t *testing.T) {
 		testWorkingTree(t, client, d)
 	})
+	t.Run("artifacts", func(t *testing.T) {
+		testArtifacts(t, client, d)
+	})
 }
 
 type cancelWriter struct {

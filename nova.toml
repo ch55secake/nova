@@ -1,0 +1,3 @@
+[[artifacts]]
+command = ["make", "build"]
+paths = ["bin/nova"]

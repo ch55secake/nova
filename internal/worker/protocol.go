@@ -2,7 +2,7 @@ package worker
 
 import "github.com/ch55secake/nova/internal/workspace"
 
-const Protocol = 2
+const Protocol = 3
 
 type Hello struct {
 	Protocol int    `json:"protocol"`
@@ -10,10 +10,11 @@ type Hello struct {
 }
 
 type Request struct {
-	Protocol int                `json:"protocol"`
-	Argv     []string           `json:"argv"`
-	Source   workspace.Manifest `json:"source"`
-	MaxJobs  int                `json:"max_jobs"`
+	Protocol  int                `json:"protocol"`
+	Argv      []string           `json:"argv"`
+	Source    workspace.Manifest `json:"source"`
+	MaxJobs   int                `json:"max_jobs"`
+	Artifacts []string           `json:"artifacts,omitempty"`
 }
 
 // Ready is sent only once the reservation is held and the workspace is

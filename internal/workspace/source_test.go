@@ -22,10 +22,11 @@ func TestPlainProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "nova.toml"), []byte("[sync]\nexclude = ['*.log']"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, m, err := Scan(t.Context(), filepath.Join(root, "app"))
+	project, err := Scan(t.Context(), filepath.Join(root, "app"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	m := project.Source
 	if m.Dir != "app" || m.Git || !slices.Equal(m.Files, []string{"app/main", "nova.toml"}) {
 		t.Fatalf("plain project: %+v", m)
 	}
@@ -40,15 +41,23 @@ func TestUnbornRepository(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, m, err := Scan(t.Context(), dir)
-	if err != nil || !m.Git || m.Head != "" || m.Dir != "apps/cli" {
-		t.Fatalf("initial worktree: %+v, %v", m, err)
+	project, err := Scan(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := project.Source
+	if !m.Git || m.Head != "" || m.Dir != "apps/cli" {
+		t.Fatalf("initial worktree: %+v", m)
 	}
 	if err := os.WriteFile(filepath.Join(root, "apps", "nova.toml"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, sub, err := Scan(t.Context(), dir)
-	if err != nil || !sub.Git || sub.Dir != "cli" || sub.ID == m.ID || !slices.Equal(sub.Files, []string{"nova.toml"}) {
-		t.Fatalf("nested project: %+v, %v", sub, err)
+	nested, err := Scan(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := nested.Source
+	if !sub.Git || sub.Dir != "cli" || sub.ID == m.ID || !slices.Equal(sub.Files, []string{"nova.toml"}) {
+		t.Fatalf("nested project: %+v", sub)
 	}
 }

@@ -41,3 +41,23 @@ func TestCommandArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactFlags(t *testing.T) {
+	cmd := New("dev")
+	cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "config.toml"), "run",
+		"--artifact", "one,two", "--artifact", "three", "--", "make", "--artifact", "four"})
+	run, _, err := cmd.Find([]string{"run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.RunE = func(cmd *cobra.Command, args []string) error {
+		paths, err := cmd.Flags().GetStringArray("artifact")
+		if err != nil || !slices.Equal(paths, []string{"one,two", "three"}) || !slices.Equal(args, []string{"make", "--artifact", "four"}) {
+			t.Fatalf("paths %q, command %q, error %v", paths, args, err)
+		}
+		return nil
+	}
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
