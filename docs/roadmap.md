@@ -1,14 +1,15 @@
 # Nova roadmap
 
-The CLI registers builders, probes SSH environments and deploys workers on
-demand. Commands run in temporary workspaces with project-relative working
-directories, live output, exit status propagation and process group cancellation.
+The CLI registers builders, deploys workers and syncs local working trees to
+persistent, isolated workspaces. Builds hold a workspace lock and builder slot
+through sync and execution, with live output, exit status propagation and
+process group cancellation.
+
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
 | Milestone | Done when |
 | --- | --- |
-| Workspace sync | Build unpublished commits and uncommitted changes, including renames and deletions. Reuse warm caches and isolate linked Git worktrees. |
 | Artifact retrieval | Return only the requested files or directories after success. Report missing outputs and reject destinations outside the project. |
 | Local history | Query SQLite records for simultaneous runs, including phase timings, transfer sizes and failed or interrupted builds. |
 | Agent integration | Consume NDJSON from a subprocess, associate diagnostics with the right local worktree and observe a final build result. |

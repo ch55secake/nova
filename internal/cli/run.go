@@ -3,9 +3,10 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/remote"
+	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -16,17 +17,17 @@ func (code ExitCode) Error() string {
 	return fmt.Sprintf("command exited with status %d", code)
 }
 
-func runCommand(cmd *cobra.Command, host string, argv []string) error {
+func runCommand(cmd *cobra.Command, builder config.Builder, argv []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	dir, err := relativeDir(cwd)
+	root, source, err := workspace.Scan(cmd.Context(), cwd)
 	if err != nil {
-		return err
+		return fmt.Errorf("scan working tree: %w", err)
 	}
-	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
-	code, err := client.Run(cmd.Context(), argv, dir, cmd.OutOrStdout())
+	client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
+	code, err := client.Run(cmd.Context(), argv, root, source, builder.MaxJobs, cmd.OutOrStdout())
 	if err != nil {
 		return err
 	}
@@ -34,19 +35,4 @@ func runCommand(cmd *cobra.Command, host string, argv []string) error {
 		return ExitCode(code)
 	}
 	return nil
-}
-
-func relativeDir(cwd string) (string, error) {
-	for dir := cwd; ; dir = filepath.Dir(dir) {
-		for _, marker := range []string{"nova.toml", ".git"} {
-			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
-				return filepath.Rel(dir, cwd)
-			} else if !os.IsNotExist(err) {
-				return "", err
-			}
-		}
-		if dir == filepath.Dir(dir) {
-			return ".", nil
-		}
-	}
 }

@@ -1,6 +1,8 @@
 package worker
 
-const Protocol = 1
+import "github.com/ch55secake/nova/internal/workspace"
+
+const Protocol = 2
 
 type Hello struct {
 	Protocol int    `json:"protocol"`
@@ -8,9 +10,20 @@ type Hello struct {
 }
 
 type Request struct {
-	Protocol int      `json:"protocol"`
-	Argv     []string `json:"argv"`
-	Dir      string   `json:"dir"`
+	Protocol int                `json:"protocol"`
+	Argv     []string           `json:"argv"`
+	Source   workspace.Manifest `json:"source"`
+	MaxJobs  int                `json:"max_jobs"`
+}
+
+// Ready is sent only once the reservation is held and the workspace is
+// prepared. The worker waits for explicit confirmation before execution.
+type Ready struct {
+	NeedGit bool `json:"need_git"`
+}
+
+type Start struct {
+	Synced bool `json:"synced"`
 }
 
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output

@@ -1,0 +1,141 @@
+package remote
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ch55secake/nova/internal/worker"
+	"github.com/ch55secake/nova/internal/workspace"
+)
+
+// Run real Git and rsync against the local SSH stand-in, including a second
+// invocation against a warm workspace and a separate linked worktree.
+func testWorkingTree(t *testing.T, client SSH, d Deployment) {
+	dir := t.TempDir()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run := func(cwd, script string) string {
+		t.Helper()
+		root, src, err := workspace.Scan(t.Context(), cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := worker.Request{
+			Protocol: worker.Protocol, MaxJobs: 1, Source: src,
+			Argv: []string{"sh", "-ec", script},
+		}
+		var out, stderr bytes.Buffer
+		client.Stderr = &stderr
+		code, err := client.execute(t.Context(), d, req, root, &out)
+		if err != nil || code != 0 {
+			t.Fatalf("run %q: %v, status %d, stderr: %s", script, err, code, stderr.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	git("init", "-q")
+	git("config", "user.name", "Nova")
+	git("config", "user.email", "test@example.org")
+	write("input", "one")
+	write(".gitignore", "ignored\n")
+	git("add", ".")
+	git("commit", "-qm", "test: create local revision")
+	first := git("rev-parse", "HEAD")
+	write("ignored", "private")
+	write("nova.toml", "[sync]\nexclude = ['private-*']\n")
+	write("private-file", "private")
+	write("input", "two")
+	git("add", "input")
+	write("input", "new")
+	write("space name", "untracked")
+	if err := os.Symlink("input", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(dir, `
+		test -x input && test -L link || exit 1
+		test "$(cat link)" = new
+		test "$(cat 'space name')" = untracked
+		test ! -e ignored
+		test ! -e private-file
+		mkdir target
+		echo warm > target/cache
+		git rev-parse HEAD
+	`); got != first {
+		t.Fatalf("remote HEAD %q, want %q", got, first)
+	}
+
+	// Keep both mtime and size unchanged while changing the file's content.
+	input := filepath.Join(dir, "input")
+	stat, err := os.Stat(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("input", "now")
+	if err := os.Chtimes(input, time.Now(), stat.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "space name"), filepath.Join(dir, "renamed")); err != nil {
+		t.Fatal(err)
+	}
+	run(dir, `
+		test "$(cat input)" = now
+		test ! -e "space name"
+		test -e renamed
+		test "$(cat target/cache)" = warm
+	`)
+	git("commit", "-qm", "test: advance unpublished HEAD")
+	if err := os.Remove(input); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(dir, `test ! -e input; git rev-parse HEAD`); got != git("rev-parse", "HEAD") {
+		t.Fatalf("remote revision did not advance: %s", got)
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	git("worktree", "add", "--detach", linked, first)
+	run(linked, `
+		test -d .git
+		test ! -e target/cache
+		test "$(cat input)" = one
+	`)
+	run(dir, `test -f target/cache; test ! -e input`)
+
+	// A failure after reservation must not execute stale source or leave a
+	// lock that blocks the next invocation.
+	t.Run("failed upload", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "rsync"), []byte("#!/bin/sh\nexit 23\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		root, src, err := workspace.Scan(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := worker.Request{
+			Protocol: worker.Protocol, MaxJobs: 1, Source: src,
+			Argv: []string{"touch", "target/should-not-run"},
+		}
+		if _, err := client.execute(t.Context(), d, req, root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+			t.Fatalf("expected rsync failure, got %v", err)
+		}
+	})
+	run(dir, `test ! -e target/should-not-run`)
+}

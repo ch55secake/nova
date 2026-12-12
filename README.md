@@ -2,9 +2,9 @@
 
 A distributed build engine for your personal compute fleet.
 
-Nova runs non-interactive commands over SSH, streams stdout and stderr to
-your terminal and returns the command's exit status. Source sync and artifact
-retrieval are upcoming milestones.
+Nova syncs your working tree to a persistent workspace, runs non-interactive
+commands over SSH and streams stdout, stderr and the exit status back to your
+terminal. Build outputs stay on the builder until artifact retrieval lands.
 
 See the [architecture](docs/architecture.md) for how remote builds will work
 and the [roadmap](docs/roadmap.md) for milestones and acceptance tests.
@@ -51,10 +51,11 @@ Settings live in `~/Library/Application Support/nova/config.toml` on macOS
 or `$XDG_CONFIG_HOME/nova/config.toml` (normally `~/.config/nova/config.toml`)
 on Linux. Pass `--config PATH` to use a separate file.
 
-## Run a remote command
+## Run a remote build
 
 ```sh
-nova uname -sm
+nova make build
+nova ./bin/nova --version
 nova -b rake git --version
 nova run -- sh -c 'printf "started\n"; sleep 2; printf "done\n"'
 ```
@@ -65,15 +66,39 @@ including `--help` and `--`. Use `nova run --` for names that collide with
 Nova commands. Arguments go directly to the program; invoke a shell explicitly
 for remote pipelines or redirects.
 
-Each run starts in an empty temporary workspace on the builder. Nova mirrors
-your directory relative to the nearest `nova.toml` or Git worktree root.
-For example, running `nova pwd` from `apps/cli` prints a remote path ending
-in `/apps/cli`. Local files aren't uploaded yet. Nova removes the temporary
-workspace when the command ends.
-
 The command gets no interactive terminal or stdin. Ctrl+C cancels the remote
 process group and exits with status 130. Losing the SSH session also cancels
 the workload.
+
+## What gets synced
+
+Run from a project directory with Git, rsync and OpenSSH installed locally.
+Nova finds the nearest `nova.toml` or Git worktree root, falling back to the
+current directory. Running from `apps/cli` runs the command in `apps/cli` on
+the builder too.
+
+For Git projects, Nova sends missing commits directly to a private ref on
+the builder and sets a detached HEAD at the local revision. It syncs tracked
+files as they exist on disk, plus untracked files that Git doesn't ignore.
+Your staging area stays local. A plain directory uses file sync alone.
+
+By default, uploads skip `.git`, `.nova`, `.ssh`, `.DS_Store`, `.env`,
+`.env.*`, `target/` and `node_modules/`. Add exclusions in `nova.toml`:
+
+```toml
+[sync]
+exclude = ["*.log", "scratch/", "assets/generated/"]
+```
+
+Names match at any depth. Paths containing a slash match relative to the
+project root; a trailing slash restricts a pattern to directories. These rules
+filter working files, not the contents of Git history.
+
+The worker keeps one workspace under `~/.nova/workspaces/` per client and
+worktree. It removes previously synced files that disappear locally, preserving
+remote-only files such as compiler caches. Builds in the same workspace queue
+before syncing. Separate worktrees can run concurrently up to `--max-jobs`
+(default `1`).
 
 ## Deploy a worker
 

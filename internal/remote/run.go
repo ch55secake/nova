@@ -11,22 +11,23 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/worker"
+	"github.com/ch55secake/nova/internal/workspace"
 )
 
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
-func (s SSH) Run(ctx context.Context, argv []string, dir string, stdout io.Writer) (int, error) {
+func (s SSH) Run(ctx context.Context, argv []string, root string, source workspace.Manifest, maxJobs int, stdout io.Writer) (int, error) {
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
 	if err != nil {
 		return 0, err
 	}
-	req := worker.Request{Protocol: worker.Protocol, Argv: argv, Dir: dir}
-	return s.execute(ctx, d, req, stdout)
+	req := worker.Request{Protocol: worker.Protocol, Argv: argv, Source: source, MaxJobs: maxJobs}
+	return s.execute(ctx, d, req, root, stdout)
 }
 
-func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, stdout io.Writer) (int, error) {
+func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, root string, stdout io.Writer) (int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
@@ -53,12 +54,13 @@ func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, stdo
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start SSH on %s: %w", s.Host, err)
 	}
-	if err := json.NewEncoder(in).Encode(req); err != nil {
-		cancel()
-		_ = cmd.Wait()
-		return 0, fmt.Errorf("send command to %s: %w", s.Host, err)
+	dec := json.NewDecoder(out)
+	enc := json.NewEncoder(in)
+	var code int
+	streamErr := s.sync(ctx, root, req, enc, dec)
+	if streamErr == nil {
+		code, streamErr = receive(dec, stdout, s.Stderr)
 	}
-	code, streamErr := receive(out, stdout, s.Stderr)
 	if streamErr != nil {
 		cancel()
 	}
@@ -80,8 +82,7 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-func receive(in io.Reader, stdout, stderr io.Writer) (int, error) {
-	dec := json.NewDecoder(in)
+func receive(dec *json.Decoder, stdout, stderr io.Writer) (int, error) {
 	for {
 		var event worker.Event
 		if err := dec.Decode(&event); err != nil {

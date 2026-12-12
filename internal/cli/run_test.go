@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -40,25 +39,5 @@ func TestCommandArguments(t *testing.T) {
 		if !slices.Equal(got, tc.argv) {
 			t.Errorf("got %q, want %q", got, tc.argv)
 		}
-	}
-}
-
-func TestRelativeDirInLinkedWorktree(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: elsewhere\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "apps", "cli")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := relativeDir(dir); err != nil || got != "apps/cli" {
-		t.Fatalf("worktree path: %q, %v", got, err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "apps", "nova.toml"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := relativeDir(dir); err != nil || got != "cli" {
-		t.Fatalf("project path: %q, %v", got, err)
 	}
 }
