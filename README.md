@@ -11,6 +11,14 @@ The CLI currently supports `--help` and `--version`.
 With Go 1.26 installed:
 
 ```sh
-go build -o nova ./cmd/nova
-./nova --help
+make build
+./bin/nova --help
 ```
+
+## Contributing
+
+Open a focused pull request against `main` and use [Conventional Commits](https://www.conventionalcommits.org/).
+Run `make check` to build, test and lint locally. The first lint run downloads
+the pinned version of golangci-lint. CI also scans for known Go vulnerabilities.
+
+Use `make clean` to remove the local binary.
