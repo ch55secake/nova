@@ -37,6 +37,13 @@ func TestWorkspaceHeldThroughRetrieval(t *testing.T) {
 	if err := send.Encode(req); err != nil {
 		t.Fatal(err)
 	}
+	var offer Offer
+	if err := recv.Decode(&offer); err != nil || offer != Reserved {
+		t.Fatalf("reservation: %q, %v", offer, err)
+	}
+	if err := send.Encode(Prepare{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := recv.Decode(&Ready{}); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +65,7 @@ func TestWorkspaceHeldThroughRetrieval(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	lock, err := reserve(ctx, slots, dir, 1)
+	lock, err := reserve(ctx, slots, dir, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +76,11 @@ func TestReservationCapacity(t *testing.T) {
 	slots, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	first, err := reserve(ctx, slots, dir, 0)
+	first, err := reserve(ctx, slots, dir, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := reserve(ctx, slots, dir, 2)
+	second, err := reserve(ctx, slots, dir, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +89,11 @@ func TestReservationCapacity(t *testing.T) {
 	}
 	queued, stop := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer stop()
-	if _, err := reserve(queued, slots, other, 2); !errors.Is(err, context.DeadlineExceeded) {
+	var notices int
+	if _, err := reserve(queued, slots, other, 2, func() error {
+		notices++
+		return nil
+	}); !errors.Is(err, context.DeadlineExceeded) || notices != 1 {
 		t.Fatalf("expected queued reservation to time out, got %v", err)
 	}
 	first.release()
@@ -90,7 +101,7 @@ func TestReservationCapacity(t *testing.T) {
 	if r, err := tryReserve(slots, other, 1); err != nil || r != nil {
 		t.Fatalf("admitted another job after shrinking: %+v, %v", r, err)
 	}
-	next, err := reserve(ctx, slots, other, 2)
+	next, err := reserve(ctx, slots, other, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +110,7 @@ func TestReservationCapacity(t *testing.T) {
 	}
 	next.release()
 	second.release()
-	reused, err := reserve(ctx, slots, dir, 1)
+	reused, err := reserve(ctx, slots, dir, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

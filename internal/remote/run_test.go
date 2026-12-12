@@ -47,7 +47,7 @@ func TestExecution(t *testing.T) {
 			MaxJobs: 1,
 		}
 		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		code, err := client.execute(t.Context(), d, req, run, Streams{&stdout, &stderr})
+		code, err := client.schedule(t.Context(), d, req, run, Streams{&stdout, &stderr}, nil)
 		if err != nil || code != 255 {
 			t.Fatalf("status: %d, %v; stderr: %q", code, err, stderr.Bytes())
 		}
@@ -71,7 +71,7 @@ func TestExecution(t *testing.T) {
 			Source: workspace.Manifest{ID: strings.Repeat("b", 64), Dir: "."},
 		}
 		r := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		code, err := client.execute(t.Context(), d, req, r, Streams{&workload, &workload})
+		code, err := client.schedule(t.Context(), d, req, r, Streams{&workload, &workload}, nil)
 		if err != nil || code != 127 || workload.Len() != 0 || !strings.Contains(diagnostics.String(), "start command") {
 			t.Fatalf("exit %d, %v, output %q, diagnostics %q", code, err, workload.String(), diagnostics.String())
 		}
@@ -89,7 +89,7 @@ func TestExecution(t *testing.T) {
 		// The worker cannot finish before the client reads the first chunk.
 		out := &cancelWriter{cancel: cancel}
 		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		_, err := client.execute(ctx, d, req, run, Streams{out, client.Stderr})
+		_, err := client.schedule(ctx, d, req, run, Streams{out, client.Stderr}, nil)
 		if !errors.Is(err, context.Canceled) || out.String() != "ready\n" {
 			t.Fatalf("output %q, error %v", out.String(), err)
 		}
@@ -105,6 +105,9 @@ func TestExecution(t *testing.T) {
 	t.Run("overlapping builds", func(t *testing.T) {
 		testOverlappingBuilds(t, client, d)
 	})
+	t.Run("first available builder", func(t *testing.T) {
+		testQueue(t, client, d)
+	})
 	t.Run("artifacts", func(t *testing.T) {
 		testArtifacts(t, client, d)
 	})
@@ -114,6 +117,8 @@ func TestLostSession(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 read -r request
+echo '"reserved"'
+read -r inventory
 echo '{"need_git":false,"max_jobs":1}'
 read -r start
 exit 255
@@ -124,7 +129,7 @@ exit 255
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	client := SSH{Host: "test", Stderr: io.Discard}
 	run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-	_, err := client.execute(t.Context(), Deployment{}, worker.Request{}, run, Streams{io.Discard, io.Discard})
+	_, err := client.schedule(t.Context(), Deployment{}, worker.Request{}, run, Streams{io.Discard, io.Discard}, nil)
 	run.Finish(t.Context(), err, errors.Is(err, ErrInterrupted))
 	if run.Status != "interrupted" || run.FailedPhase != build.Running || run.ExitCode != nil {
 		t.Fatalf("lost session: %+v, %v", run, err)

@@ -27,7 +27,7 @@ type Streams struct {
 
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
-func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams) (int, error) {
+func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams, fallback *Fallback) (int, error) {
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
@@ -35,73 +35,134 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 		return 0, err
 	}
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs}
-	return s.execute(ctx, d, req, run, streams)
+	return s.schedule(ctx, d, req, run, streams, fallback)
 }
 
-func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run *build.Run, streams Streams) (int, error) {
+func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run *build.Run, streams Streams, fallback *Fallback) (int, error) {
 	run.Platform = d.Platform
 	if err := run.Enter(build.Queued); err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
 	// streams may even share a single non-thread-safe writer in a caller.
 	var mu sync.Mutex
 	s.Stderr = lockedWriter{&mu, s.Stderr}
 	streams.Stdout = lockedWriter{&mu, streams.Stdout}
 	streams.Stderr = lockedWriter{&mu, streams.Stderr}
+	chosen, err := s.start(ctx, d, req)
+	if err != nil {
+		return 0, err
+	}
+	if chosen.offer == worker.Busy {
+		started := time.Now()
+		if fallback == nil {
+			err = chosen.waitForSlot()
+		} else {
+			otherCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			chosen, err = chosen.compete(otherCtx, stop, func() (*session, error) {
+				return fallback.open(otherCtx, s.Stderr, req)
+			})
+		}
+		if err != nil {
+			return 0, chosen.finish(err)
+		}
+		if chosen.req.Fallback {
+			run.Builder, run.Platform = fallback.Name, chosen.platform
+			run.Queue = time.Since(started)
+		}
+	}
+	return chosen.run(ctx, run, streams)
+}
+
+type session struct {
+	SSH
+	platform string
+	req      worker.Request
+	offer    worker.Offer
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	enc      *json.Encoder
+	dec      *json.Decoder
+	cancel   context.CancelFunc
+}
+
+func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*session, error) {
 	// Only the locally computed digest enters the shell. The workload is
 	// encoded on stdin, which stays open until cancellation or worker exit.
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := s.Command(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" run`)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return 0, err
+		cancel()
+		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = in.Close()
-		return 0, err
+		cancel()
+		return nil, err
 	}
 	// Let the worker clean up its process group before forcing SSH to exit.
 	cmd.Cancel = in.Close
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
-		return 0, fmt.Errorf("start SSH on %s: %w", s.Host, err)
-	}
-	dec := json.NewDecoder(out)
-	enc := json.NewEncoder(in)
-	var code int
-	streamErr := s.sync(ctx, run, &req, enc, dec)
-	if streamErr == nil {
-		code, streamErr = receive(dec, streams, s.Stderr, run)
-	}
-	if streamErr == nil && code == 0 && len(req.Artifacts) > 0 {
-		if streamErr = run.Enter(build.Retrieving); streamErr == nil {
-			streamErr = s.retrieve(ctx, run, req.Source.Path(), req.Artifacts)
-		}
-		_ = in.Close()
-	}
-	if streamErr != nil {
 		cancel()
+		return nil, fmt.Errorf("start SSH on %s: %w", s.Host, err)
 	}
-	waitErr := cmd.Wait()
+	c := &session{
+		SSH: s, platform: d.Platform, req: req, cmd: cmd, in: in,
+		enc: json.NewEncoder(in), dec: json.NewDecoder(out), cancel: cancel,
+	}
+	if err := c.enc.Encode(req); err != nil {
+		return nil, c.finish(fmt.Errorf("send request to %s: %w", s.Host, err))
+	}
+	if err := c.readOffer(); err != nil {
+		return nil, c.finish(err)
+	}
+	return c, nil
+}
+
+func (s *session) run(ctx context.Context, run *build.Run, streams Streams) (int, error) {
+	var code int
+	streamErr := s.sync(ctx, run)
+	if streamErr == nil {
+		code, streamErr = receive(s.dec, streams, s.Stderr, run)
+	}
+	if streamErr == nil && code == 0 && len(s.req.Artifacts) > 0 {
+		if streamErr = run.Enter(build.Retrieving); streamErr == nil {
+			streamErr = s.retrieve(ctx, run, s.req.Source.Path(), s.req.Artifacts)
+		}
+		_ = s.in.Close()
+	}
+	if err := s.finish(streamErr); err != nil {
+		return 0, err
+	}
+	return code, nil
+}
+
+func (s *session) finish(streamErr error) error {
+	defer s.cancel()
+	if streamErr != nil {
+		s.cancel()
+	}
+	waitErr := s.cmd.Wait()
 	if streamErr != nil && !errors.Is(streamErr, io.EOF) && !errors.Is(streamErr, io.ErrUnexpectedEOF) {
-		return 0, streamErr
+		return streamErr
 	}
 	// A truncated stream can race our own cancellation of SSH. Prefer
 	// the missing worker result over that secondary cancellation.
 	if streamErr != nil && (waitErr == nil || errors.Is(waitErr, context.Canceled)) {
-		return 0, fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, streamErr)
+		return fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, streamErr)
 	}
 	if waitErr != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](waitErr); ok && (exit.ExitCode() == 255 || exit.ExitCode() == -1) {
-			return 0, fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, waitErr)
+			return fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, waitErr)
 		}
-		return 0, fmt.Errorf("SSH session on %s: %w", s.Host, waitErr)
+		return fmt.Errorf("SSH session on %s: %w", s.Host, waitErr)
 	}
-	return code, nil
+	return nil
 }
 
 type lockedWriter struct {

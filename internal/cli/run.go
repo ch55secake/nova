@@ -54,7 +54,7 @@ func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 	return err
 }
 
-func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder config.Builder, argv []string) error {
+func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alternate config.Builder, argv []string) error {
 	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -74,7 +74,11 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder confi
 			return err
 		}
 		client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
-		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams)
+		var fallback *remote.Fallback
+		if builder.Fallback != "" && len(outputs) == 0 {
+			fallback = &remote.Fallback{Name: builder.Fallback, Host: alternate.Host, MaxJobs: alternate.JobLimit()}
+		}
+		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
 		if err != nil {
 			return err
 		}

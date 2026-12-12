@@ -50,7 +50,7 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 		var stdout, stderr bytes.Buffer
 		client.Stderr = &stderr
 		result = build.Run{Started: time.Now(), Root: root}
-		code, err := client.execute(ctx, d, req, &result, Streams{&stdout, &stderr})
+		code, err := client.schedule(ctx, d, req, &result, Streams{&stdout, &stderr}, nil)
 		if stdout.Len() != 0 || stderr.Len() != 0 {
 			t.Logf("stdout: %q, stderr: %q", stdout.String(), stderr.String())
 		}

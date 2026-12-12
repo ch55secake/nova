@@ -17,8 +17,9 @@ type Config struct {
 }
 
 type Builder struct {
-	Host    string `toml:"host"`
-	MaxJobs *int   `toml:"max_jobs,omitempty"`
+	Host     string `toml:"host"`
+	MaxJobs  *int   `toml:"max_jobs,omitempty"`
+	Fallback string `toml:"fallback,omitempty"`
 }
 
 // An omitted limit asks the builder to size itself at admission time.
@@ -47,6 +48,15 @@ func (c Config) validate() error {
 		}
 		if b.MaxJobs != nil && *b.MaxJobs < 1 {
 			return fmt.Errorf("builder %q: max_jobs must be positive", name)
+		}
+		if b.Fallback != "" {
+			other, ok := c.Builders[b.Fallback]
+			if !ok {
+				return fmt.Errorf("builder %q: unknown fallback %q; register it first or clear it with --fallback=''", name, b.Fallback)
+			}
+			if b.Host == other.Host {
+				return fmt.Errorf("builder %q: fallback must use a different SSH host", name)
+			}
 		}
 	}
 	return nil

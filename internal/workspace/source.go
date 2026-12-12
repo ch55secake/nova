@@ -22,7 +22,7 @@ type Manifest struct {
 	Dir   string   `json:"dir"`
 	Git   bool     `json:"git"`
 	Head  string   `json:"head,omitempty"`
-	Files []string `json:"files"`
+	Files []string `json:"-"` // sent only after choosing a builder
 }
 
 func (m Manifest) Path() string {

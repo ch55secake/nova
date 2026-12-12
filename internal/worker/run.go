@@ -27,11 +27,23 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || req.MaxJobs < 0 || !validSource(req.Source) {
 		return errors.New("invalid execution request")
 	}
+	enc := json.NewEncoder(out)
+	if req.Fallback {
+		if _, err := exec.LookPath(req.Argv[0]); err != nil {
+			return enc.Encode(Unavailable)
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	selected := make(chan Prepare, 1)
 	synced := make(chan struct{})
 	go func() {
 		defer cancel()
+		var inventory Prepare
+		if err := dec.Decode(&inventory); err != nil {
+			return
+		}
+		selected <- inventory
 		var start Start
 		if err := dec.Decode(&start); err != nil || !start.Synced {
 			return
@@ -46,12 +58,26 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs)
+	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func() error {
+		return enc.Encode(Busy)
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("reserve builder and workspace: %w", err)
 	}
 	defer r.release()
 	waited := time.Since(queued)
+	if err := enc.Encode(Reserved); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case inventory := <-selected:
+		req.Source.Files = inventory.Files
+	}
 	req.Source = req.Source.Replica(r.replica)
 	root := filepath.Join(home, req.Source.Path())
 	ready, err := prepare(ctx, root, req.Source)
@@ -60,7 +86,6 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	ready.Root, ready.Queue = root, waited
 	ready.Replica, ready.MaxJobs = r.replica, r.limit
-	enc := json.NewEncoder(out)
 	if err := enc.Encode(ready); err != nil {
 		return err
 	}

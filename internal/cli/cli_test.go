@@ -34,8 +34,14 @@ func TestBuilderLifecycle(t *testing.T) {
 	check("Max jobs: 1", "builders", "show", "rake")
 	check("", "builders", "set", "rake", "--max-jobs", "4")
 	check("Host: linux-box\nMax jobs: 4\nDefault: true", "builders", "show", "rake")
+	check("", "builders", "set", "rake", "--fallback", "aegis")
+	check("Max jobs: 4\nDefault: true\nFallback: aegis", "builders", "show", "rake")
 	check("", "builders", "set", "rake", "--max-jobs", "auto")
-	check("Host: linux-box\nMax jobs: auto\nDefault: true", "builders", "show", "rake")
+	check("Host: linux-box\nMax jobs: auto\nDefault: true\nFallback: aegis", "builders", "show", "rake")
+	if _, err := run(path, "builders", "remove", "aegis"); err == nil {
+		t.Fatal("removed a builder in use as a fallback")
+	}
+	check("", "builders", "set", "rake", "--fallback=")
 	check("", "builders", "default", "aegis")
 	check("* aegis", "builders", "list")
 	check("", "builders", "remove", "aegis")
@@ -59,6 +65,9 @@ func TestRejectInvalidChanges(t *testing.T) {
 		{"set", "aegis", "--max-jobs", "0"},
 		{"set", "aegis", "--max-jobs", "-1"},
 		{"set", "aegis", "--max-jobs", "lots"},
+		{"set", "aegis", "--fallback", "unknown"},
+		{"set", "aegis", "--fallback", "aegis"},
+		{"add", "mirror", "--host", "aegis", "--fallback", "aegis"},
 		{"default", "unknown"},
 	} {
 		if _, err := run(path, append([]string{"builders"}, args...)...); err == nil {

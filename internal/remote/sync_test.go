@@ -41,7 +41,7 @@ func testOverlappingBuilds(t *testing.T, client SSH, d Deployment) {
 		r.Root, r.Started = p.Root, time.Now()
 		var out bytes.Buffer
 		client.Stderr = &out
-		if code, err := client.execute(ctx, d, req, r, Streams{&out, &out}); err != nil || code != 0 {
+		if code, err := client.schedule(ctx, d, req, r, Streams{&out, &out}, nil); err != nil || code != 0 {
 			return fmt.Errorf("build %s: status %d, %v: %s", edit, code, err, out.String())
 		}
 		got, err := os.ReadFile(filepath.Join(dir, artifact))
@@ -105,7 +105,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		var out, stderr bytes.Buffer
 		client.Stderr = &stderr
 		result = build.Run{Started: time.Now(), Root: project.Root}
-		code, err := client.execute(t.Context(), d, req, &result, Streams{&out, &stderr})
+		code, err := client.schedule(t.Context(), d, req, &result, Streams{&out, &stderr}, nil)
 		if err != nil || code != 0 {
 			t.Fatalf("run %q: %v, status %d, stderr: %s", script, err, code, stderr.String())
 		}
@@ -200,7 +200,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 			Argv: []string{"touch", "target/should-not-run"},
 		}
 		r := &build.Run{Started: time.Now(), Root: project.Root}
-		if _, err := client.execute(t.Context(), d, req, r, Streams{&bytes.Buffer{}, client.Stderr}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+		if _, err := client.schedule(t.Context(), d, req, r, Streams{&bytes.Buffer{}, client.Stderr}, nil); err == nil || !strings.Contains(err.Error(), "exit status 23") {
 			t.Fatalf("expected rsync failure, got %v", err)
 		}
 		if r.Status != build.Syncing || r.ExitCode != nil {

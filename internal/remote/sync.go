@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,12 +14,13 @@ import (
 
 const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
 
-func (s SSH) sync(ctx context.Context, run *build.Run, req *worker.Request, enc *json.Encoder, dec *json.Decoder) error {
-	if err := enc.Encode(req); err != nil {
-		return fmt.Errorf("send request to %s: %w", s.Host, err)
+func (s *session) sync(ctx context.Context, run *build.Run) error {
+	req := &s.req
+	if err := s.enc.Encode(worker.Prepare{Files: req.Source.Files}); err != nil {
+		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
 	}
 	var ready worker.Ready
-	if err := dec.Decode(&ready); err != nil {
+	if err := s.dec.Decode(&ready); err != nil {
 		return fmt.Errorf("reserve workspace on %s: %w", s.Host, err)
 	}
 	if ready.Replica < 0 || ready.Replica >= ready.MaxJobs || (req.MaxJobs != 0 && ready.MaxJobs != req.MaxJobs) {
@@ -28,7 +28,8 @@ func (s SSH) sync(ctx context.Context, run *build.Run, req *worker.Request, enc 
 	}
 	req.Source = req.Source.Replica(ready.Replica)
 	run.MaxJobs = ready.MaxJobs
-	run.Workspace, run.RemoteRoot, run.Queue = req.Source.ID, ready.Root, ready.Queue
+	run.Workspace, run.RemoteRoot = req.Source.ID, ready.Root
+	run.Queue = max(run.Queue, ready.Queue)
 	if err := run.Enter(build.Syncing); err != nil {
 		return err
 	}
@@ -62,7 +63,7 @@ func (s SSH) sync(ctx context.Context, run *build.Run, req *worker.Request, enc 
 			return fmt.Errorf("sync files to %s: %w", s.Host, err)
 		}
 	}
-	if err := enc.Encode(worker.Start{Synced: true}); err != nil {
+	if err := s.enc.Encode(worker.Start{Synced: true}); err != nil {
 		return fmt.Errorf("start command on %s: %w", s.Host, err)
 	}
 	return nil

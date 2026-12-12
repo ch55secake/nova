@@ -77,7 +77,8 @@ func New(version string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c.Builders[name] = config.Builder{Host: host, MaxJobs: jobs}
+			fallback, _ := cmd.Flags().GetString("fallback")
+			c.Builders[name] = config.Builder{Host: host, MaxJobs: jobs, Fallback: fallback}
 			if err := c.Save(path); err != nil {
 				return err
 			}
@@ -88,6 +89,7 @@ func New(version string) *cobra.Command {
 	add.Flags().StringVar(&host, "host", "", "SSH alias (defaults to NAME)")
 	const jobHelp = "concurrent builds: auto or a positive integer"
 	add.Flags().String("max-jobs", "auto", jobHelp)
+	add.Flags().String("fallback", "", "alternate builder when busy")
 	list := &cobra.Command{
 		Use: "list", Short: "List builders (* marks the default)", Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
@@ -116,17 +118,25 @@ func New(version string) *cobra.Command {
 				jobs = strconv.Itoa(*b.MaxJobs)
 			}
 			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %s\nDefault: %t\n", name, b.Host, jobs, name == c.Default)
+			if b.Fallback != "" {
+				cmd.Printf("Fallback: %s\n", b.Fallback)
+			}
 			return nil
 		case "test":
 			return probe(cmd, b.Host)
 		case "deploy":
 			return deploy(cmd, b)
 		case "set":
-			jobs, err := jobLimit(cmd)
-			if err != nil {
-				return err
+			if cmd.Flags().Changed("max-jobs") {
+				jobs, err := jobLimit(cmd)
+				if err != nil {
+					return err
+				}
+				b.MaxJobs = jobs
 			}
-			b.MaxJobs = jobs
+			if cmd.Flags().Changed("fallback") {
+				b.Fallback, _ = cmd.Flags().GetString("fallback")
+			}
 			c.Builders[name] = b
 		case "default":
 			c.Default = name
@@ -138,9 +148,10 @@ func New(version string) *cobra.Command {
 		}
 		return c.Save(path)
 	}
-	set := &cobra.Command{Use: "set NAME --max-jobs auto|N", Short: "Set a builder's concurrency limit", Args: cobra.ExactArgs(1), RunE: existing}
+	set := &cobra.Command{Use: "set NAME", Short: "Change builder settings", Args: cobra.ExactArgs(1), RunE: existing}
 	set.Flags().String("max-jobs", "auto", jobHelp)
-	_ = set.MarkFlagRequired("max-jobs")
+	set.Flags().String("fallback", "", "alternate builder when busy (empty to disable)")
+	set.MarkFlagsOneRequired("max-jobs", "fallback")
 	builders.AddCommand(add, list, set,
 		&cobra.Command{Use: "show NAME", Short: "Show local builder settings", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "default NAME", Short: "Select the default builder", Args: cobra.ExactArgs(1), RunE: existing},
@@ -178,11 +189,15 @@ func New(version string) *cobra.Command {
 			}
 			return cmd.Help()
 		}
+		pinned := selected != ""
 		b, err := resolve()
 		if err != nil {
 			return opts.reject(cmd, err)
 		}
-		return opts.runCommand(cmd, selected, b, args)
+		if pinned {
+			b.Fallback = ""
+		}
+		return opts.runCommand(cmd, selected, b, c.Builders[b.Fallback], args)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
