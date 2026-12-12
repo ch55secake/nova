@@ -33,10 +33,10 @@ To choose a higher version, run the Release workflow manually on `main` and
 enter the version without `v`. Run `nova --version` to check the installed
 version. Local builds report `nova dev`.
 
-The [Homebrew tap](https://github.com/ch55secake/homebrew-tap) checks for
-new releases hourly. For immediate updates, set the `HOMEBREW_TAP_TOKEN`
-Actions secret on Nova to a fine-grained token with Actions write access
-to the tap repository only.
+After publication, the release workflow triggers the [Homebrew tap](https://github.com/ch55secake/homebrew-tap)
+to update the formula. Set Nova's `HOMEBREW_TAP_TOKEN` Actions secret to a
+fine-grained token with Actions write access to the tap repository only.
+If dispatch fails, rerun only the failed job to avoid publishing another release.
 
 ## Contributing
 
