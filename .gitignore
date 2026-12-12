@@ -1,3 +1,4 @@
 /nova
 /bin/
+/internal/remote/assets/nova-worker-*
 .DS_Store

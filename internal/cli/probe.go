@@ -3,9 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"time"
 
+	"github.com/ch55secake/nova/internal/remote"
 	"github.com/spf13/cobra"
 )
 
@@ -28,14 +28,30 @@ done
 func probe(cmd *cobra.Command, host string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 20*time.Second)
 	defer cancel()
-	ssh := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", host, diagnostics)
+	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
+	ssh := client.Command(ctx, diagnostics)
 	ssh.Stdout = cmd.OutOrStdout()
-	ssh.Stderr = cmd.ErrOrStderr()
 	if err := ssh.Run(); err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
 		return fmt.Errorf("check builder %s: %w", host, err)
 	}
+	return nil
+}
+
+func deploy(cmd *cobra.Command, host string) error {
+	ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
+	defer cancel()
+	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
+	d, err := client.Deploy(ctx)
+	if err != nil {
+		return err
+	}
+	action := "Installed"
+	if d.Reused {
+		action = "Reused"
+	}
+	cmd.Printf("%s %s worker %s on %s\n", action, d.Platform, d.Digest[:12], host)
 	return nil
 }

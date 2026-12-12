@@ -16,9 +16,10 @@ permissions:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@92e4441efa5a11f9c3f704a5ce48cf752cde38de
+    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@8599fbed69505247a6c79a5c133ed62ba6c1261b
     with:
       binary-name: nova
+      prepare-target: workers
       build-package: ./cmd/nova
       cgo-enabled: '0'
       ldflags: -s -w -X main.version={{.Version}}

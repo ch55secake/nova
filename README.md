@@ -4,7 +4,7 @@ A distributed build engine for your personal compute fleet.
 
 Nova's first milestone is to run an existing build command on another
 machine over SSH, stream output locally, and bring the artifacts back.
-The CLI currently manages builders and checks their SSH environments.
+The CLI manages builders, checks their SSH environments and deploys workers.
 Remote build execution is planned.
 
 See the [architecture](docs/architecture.md) for how remote builds will work
@@ -51,6 +51,21 @@ default clears it without redirecting future work to another machine.
 Settings live in `~/Library/Application Support/nova/config.toml` on macOS
 or `$XDG_CONFIG_HOME/nova/config.toml` (normally `~/.config/nova/config.toml`)
 on Linux. Pass `--config PATH` to use a separate file.
+
+## Deploy a worker
+
+```sh
+nova builders deploy aegis
+nova builders deploy rake
+```
+
+`make build` and release builds bundle workers for macOS arm64 and Linux
+amd64. Deployment checks the remote platform and uploads the matching binary
+over SSH only when needed. The builder needs `sha256sum` or `shasum`, but
+doesn't need Go. Nova verifies the checksum before installing under
+`~/.nova/workers/<sha256>/nova-worker` and checks the worker's protocol and
+platform. The worker exits after this handshake. Older versions stay available
+for clients that still use them.
 
 ## Releases
 

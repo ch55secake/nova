@@ -1,14 +1,13 @@
 # Nova roadmap
 
-The CLI supports local builder registration, default selection and SSH
-diagnostics. Aegis has been probed; live verification on Rake is pending.
+The CLI supports local builder registration, default selection, SSH diagnostics
+and on-demand worker deployment. Aegis and Rake both ran their platform's
+worker and reused it on a second invocation.
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
 | Milestone | Done when |
 | --- | --- |
-| Builder configuration | Register, inspect, test and select Aegis and Rake using existing SSH aliases. Verify platform and tool availability in non-interactive sessions. |
-| Worker deployment | Install the correct worker on both platforms, reuse it on the second run and upgrade without disrupting a running invocation. |
 | Execution | Preserve arguments, relative working directory, separate output streams and exit status. Ctrl+C and SSH disconnects leave no running compiler or stuck reservation. |
 | Workspace sync | Build unpublished commits and uncommitted changes, including renames and deletions. Reuse warm caches and isolate linked Git worktrees. |
 | Artifact retrieval | Return only the requested files or directories after success. Report missing outputs and reject destinations outside the project. |
