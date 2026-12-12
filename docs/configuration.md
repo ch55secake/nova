@@ -23,7 +23,8 @@ and reports Go and Cargo paths when available. Nova deploys its worker on
 first use over SSH. The builder needs `sha256sum` or `shasum` to verify it.
 Run `nova builders deploy linux` to install or verify the worker separately.
 
-`nova builders remove linux` removes the local registration. If it was the
+`nova builders remove linux` removes the local registration. If another
+builder uses it as a fallback, clear that setting first. If it was the
 default, choose another with `nova builders default NAME`.
 
 Nova stores registrations in `~/Library/Application Support/nova/config.toml`
@@ -62,29 +63,41 @@ to the shared slots.
 
 ### Overflow to a second builder
 
+With both SSH aliases registered, set each builder as the other's fallback:
+
 ```sh
-nova builders add rake
 nova builders set aegis --fallback rake
-nova builders show aegis
+nova builders set rake --fallback aegis
 ```
 
-With Aegis as the default, Nova tries Aegis first. Only when all its slots
-are occupied does Nova immediately ask Rake for a slot too. If both are
-busy, the first to reserve a slot wins. Nova releases the other reservation
-before sending files. The command runs once. `nova history` shows where it ran.
+Nova tries the default builder first. Use `--prefer` to choose which builder
+to try first for one command, without changing the default for other sessions.
 
-Use `nova -b aegis …` to pin a command that depends on a particular OS.
+```sh
+nova --prefer rake go test ./...    # Rake first, then Aegis if Rake is full
+nova --prefer aegis cargo test      # Aegis first, then Rake if Aegis is full
+nova -b rake uname -sm              # Rake only, even when busy
+```
+
+When all slots on the preferred builder are occupied, Nova immediately
+requests a slot on its fallback too. If both are busy, the first to reserve
+a slot wins. Nova releases the other reservation before sending files.
+Each command runs once, with at most two builders in the queue. A reciprocal
+fallback never sends a request back to the first builder. `nova history`
+shows where the command ran.
+
+Use `-b` instead of `--prefer` for commands that depend on a particular OS.
 Commands that retrieve artifacts stay on the original builder so a Linux
 executable cannot replace a macOS binary. `--no-artifacts` allows overflow
 again.
 
 Choose a fallback with the tools and dependencies your commands require.
 If the fallback is unreachable or lacks the requested executable on its
-PATH, Nova keeps waiting for the primary. It does not inspect nested commands,
-retry failed builds or follow another fallback from Rake.
+PATH, Nova keeps waiting for the primary. It does not inspect nested commands
+or retry failed builds.
 
 ```sh
-nova builders set aegis --fallback=''    # disable overflow
+nova builders set aegis --fallback=''    # disable only Aegis → Rake
 ```
 
 ## Working files

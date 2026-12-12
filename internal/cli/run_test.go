@@ -3,6 +3,7 @@ package cli
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -38,6 +39,18 @@ func TestCommandArguments(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.argv) {
 			t.Errorf("got %q, want %q", got, tc.argv)
+		}
+	}
+}
+
+func TestConflictingBuilderFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, args := range [][]string{
+		{"--prefer", "rake", "-b", "aegis", "make"},
+		{"-b", "aegis", "run", "--prefer", "rake", "--", "make"},
+	} {
+		if _, err := run(path, args...); err == nil || !strings.Contains(err.Error(), "prefer") || !strings.Contains(err.Error(), "builder") {
+			t.Fatalf("%v: expected conflicting flags, got %v", args, err)
 		}
 	}
 }

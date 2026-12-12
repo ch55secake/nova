@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -36,9 +37,9 @@ func New(version string) *cobra.Command {
 	root.SetVersionTemplate("nova {{.Version}}\n")
 	root.SetOut(os.Stdout)
 	root.CompletionOptions.DisableDefaultCmd = true
-	var path, selected string
+	var path, selected, preferred string
 	root.PersistentFlags().StringVar(&path, "config", "", "path to user config.toml")
-	root.PersistentFlags().StringVarP(&selected, "builder", "b", "", "builder name")
+	root.PersistentFlags().StringVarP(&selected, "builder", "b", "", "builder name (pin commands to this builder)")
 	root.Flags().SetInterspersed(false)
 	var c config.Config
 	var opts runOptions
@@ -159,23 +160,24 @@ func New(version string) *cobra.Command {
 		&cobra.Command{Use: "test NAME", Short: "Check SSH and remote tools", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "deploy NAME", Short: "Install or verify the on-demand worker", Args: cobra.ExactArgs(1), RunE: existing},
 	)
-	resolve := func() (config.Builder, error) {
-		if selected == "" {
-			selected = c.Default
+	resolve := func() (string, config.Builder, error) {
+		name := cmp.Or(selected, preferred, c.Default)
+		if name == "" {
+			return "", config.Builder{}, fmt.Errorf("no default builder; register one or specify --builder NAME")
 		}
-		if selected == "" {
-			return config.Builder{}, fmt.Errorf("no default builder; register one or specify --builder NAME")
-		}
-		b, ok := c.Builders[selected]
+		b, ok := c.Builders[name]
 		if !ok {
-			return config.Builder{}, fmt.Errorf("unknown builder %q; run nova builders list", selected)
+			return "", config.Builder{}, fmt.Errorf("unknown builder %q; run nova builders list", name)
 		}
-		return b, nil
+		if selected != "" {
+			b.Fallback = ""
+		}
+		return name, b, nil
 	}
 	doctor := &cobra.Command{
 		Use: "doctor", Short: "Check the selected builder over SSH", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			b, err := resolve()
+			_, b, err := resolve()
 			if err != nil {
 				return err
 			}
@@ -189,15 +191,11 @@ func New(version string) *cobra.Command {
 			}
 			return cmd.Help()
 		}
-		pinned := selected != ""
-		b, err := resolve()
+		name, b, err := resolve()
 		if err != nil {
 			return opts.reject(cmd, err)
 		}
-		if pinned {
-			b.Fallback = ""
-		}
-		return opts.runCommand(cmd, selected, b, c.Builders[b.Fallback], args)
+		return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], args)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
@@ -206,12 +204,14 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
+	root.AddCommand(builders, doctor, run, historyCommand(&selected))
 	for _, cmd := range []*cobra.Command{root, run} {
+		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
+		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")
 		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
 		cmd.Flags().BoolVar(&opts.noArtifacts, "no-artifacts", false, "skip artifact retrieval")
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")
 	}
-	root.AddCommand(builders, doctor, run, historyCommand(&selected))
 	return root
 }

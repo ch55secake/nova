@@ -11,10 +11,12 @@ back selected outputs. A build never requires a commit or a push.
 
 ```sh
 nova builders add aegis
-nova builders add rake
+nova builders add rake --fallback aegis
+nova builders set aegis --fallback rake
 nova builders default aegis
 
 nova make cli
+nova --prefer rake go test ./...
 nova -b rake cargo build --release
 nova run -- npm run build
 nova history --project nova -b aegis
@@ -42,8 +44,9 @@ explicitly. The builder platform does not determine a cross-compiler's target.
 ## One invocation
 
 1. **Resolve.** Find the project root from `nova.toml`, otherwise the Git
-   worktree root, otherwise the current directory. Select the requested or
-   default builder and record the queued build locally.
+   worktree root, otherwise the current directory. Start with `--prefer`
+   or the default builder, or pin a builder with `-b`. Record the queued
+   build locally.
 2. **Connect.** Probe the remote platform over SSH. If needed, upload the
    matching Go worker to a temporary file and atomically install it under
    `~/.nova/workers/<sha256>/`. Start it over SSH for this invocation.
