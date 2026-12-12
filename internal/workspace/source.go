@@ -1,0 +1,178 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Manifest is the source inventory for one invocation. Only the opaque ID,
+// never the client's absolute paths, is used to name remote directories.
+type Manifest struct {
+	ID    string   `json:"id"`
+	Dir   string   `json:"dir"`
+	Git   bool     `json:"git"`
+	Head  string   `json:"head,omitempty"`
+	Files []string `json:"files"`
+}
+
+func (m Manifest) Path() string {
+	return ".nova/workspaces/" + m.ID + "/src"
+}
+
+func Scan(ctx context.Context, cwd string) (string, Manifest, error) {
+	var m Manifest
+	cwd, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", m, err
+	}
+	root, isGit, err := projectRoot(cwd)
+	if err != nil {
+		return "", m, err
+	}
+	m.Dir, err = filepath.Rel(root, cwd)
+	if err != nil {
+		return "", m, err
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return "", m, err
+	}
+	m.Git = isGit
+	var listed map[string]bool
+	repository := root
+	if m.Git {
+		repository, err = git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return "", m, err
+		}
+		m.Head, err = git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD")
+		var exit *exec.ExitError
+		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+			return "", m, err
+		}
+		paths, err := git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+		if err != nil {
+			return "", m, err
+		}
+		// Walk only parents of listed files. This avoids walking ignored build
+		// trees and never follows a directory replaced by a symlink locally.
+		listed = make(map[string]bool)
+		for path := range strings.SplitSeq(paths, "\x00") {
+			for path != "" && path != "." && !listed[path] {
+				listed[path] = true
+				path = filepath.Dir(path)
+			}
+		}
+	}
+	key := fmt.Sprintf("%s\x00%d\x00%s\x00%s", host, os.Getuid(), repository, root)
+	m.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	m.Files, err = files(ctx, root, listed)
+	return root, m, err
+}
+
+func projectRoot(cwd string) (string, bool, error) {
+	var project string
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		if project == "" {
+			if _, err := os.Stat(filepath.Join(dir, "nova.toml")); err == nil {
+				project = dir
+			} else if !os.IsNotExist(err) {
+				return "", false, err
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			if project == "" {
+				project = dir
+			}
+			return project, true, nil
+		} else if !os.IsNotExist(err) {
+			return "", false, err
+		}
+		if dir == filepath.Dir(dir) {
+			if project == "" {
+				home, _ := os.UserHomeDir()
+				if cwd == home || cwd == dir {
+					return "", false, fmt.Errorf("select a project directory before syncing %s", cwd)
+				}
+				project = cwd
+			}
+			return project, false, nil
+		}
+	}
+}
+
+func git(ctx context.Context, root string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+func files(ctx context.Context, root string, listed map[string]bool) ([]string, error) {
+	var config struct {
+		Sync struct{ Exclude []string }
+	}
+	data, err := os.ReadFile(filepath.Join(root, "nova.toml"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err := toml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("parse nova.toml: %w", err)
+	}
+	patterns := append([]string{".git", ".nova", ".ssh", ".DS_Store", ".env", ".env.*", "target/", "node_modules/"}, config.Sync.Exclude...)
+	var paths []string
+	err = fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == "." {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		skip := listed != nil && !listed[path]
+		for _, pattern := range patterns {
+			if strings.HasSuffix(pattern, "/") && !entry.IsDir() {
+				continue
+			}
+			pattern = strings.TrimSuffix(pattern, "/")
+			name := entry.Name()
+			if strings.Contains(pattern, "/") {
+				name = path
+			}
+			matched, err := filepath.Match(strings.TrimPrefix(pattern, "/"), name)
+			if err != nil {
+				return fmt.Errorf("invalid sync.exclude pattern %q: %w", pattern, err)
+			}
+			if matched {
+				skip = true
+				break
+			}
+		}
+		if skip && entry.IsDir() {
+			return fs.SkipDir
+		}
+		if !skip && (entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0) {
+			if !utf8.ValidString(path) {
+				return fmt.Errorf("unsupported non-UTF-8 path %q", path)
+			}
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	return paths, err
+}

@@ -74,7 +74,8 @@ even if they point at the same commit. Sessions sharing one worktree queue
 behind the same lock.
 
 For Git projects, transfer missing objects directly from the local repository
-and establish the local HEAD in a real remote repository. Never copy the
+to `refs/nova/source` in the workspace repository. Set its detached HEAD and
+index to the local revision without checking out over the synced files. Never copy the
 local `.git` directory or a linked worktree's `.git` pointer. Caelum's macOS
 packager uses both `git rev-parse --show-toplevel` and `git rev-parse HEAD`.
 
@@ -82,7 +83,10 @@ Use incremental rsync to overlay tracked working files and non-ignored
 untracked files. If a file has both staged and unstaged edits, build its
 on-disk contents. Preserve executable bits and symlinks. Remove previously
 synced sources that disappeared, including renamed files, without deleting
-remote Git metadata or generated caches. Plain directories skip Git preparation.
+remote Git metadata or generated caches. The worker records a source manifest
+outside `src/` before each upload so the next run can reconcile even a partial
+transfer. It starts the command only after the client confirms successful sync.
+Plain directories skip Git preparation.
 Exact staging state, submodules and Git LFS handling are outside the first MVP.
 
 Keep Rust `target/` and installed project dependencies local to each remote

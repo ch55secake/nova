@@ -145,11 +145,11 @@ func New(version string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return runCommand(cmd, b.Host, args)
+		return runCommand(cmd, b, args)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
-		Short: "Run a command in a temporary directory on the builder",
+		Short: "Sync the working tree and run a command on the builder",
 		Args:  cobra.MinimumNArgs(1),
 		RunE:  root.RunE,
 	}

@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/worker"
+	"github.com/ch55secake/nova/internal/workspace"
 )
 
 // Exercise both ends of the wire with the host's native worker. Tests also
@@ -40,9 +42,10 @@ func TestExecution(t *testing.T) {
 			Protocol: worker.Protocol,
 			Argv: []string{"sh", "-c", `printf '%s\n' "$PWD" "$@"; printf '\000\377' >&2; exit 255`,
 				"_", "two words", "", "$(uname)", "--help"},
-			Dir: "apps/cli",
+			Source:  workspace.Manifest{ID: strings.Repeat("a", 64), Dir: "apps/cli"},
+			MaxJobs: 1,
 		}
-		code, err := client.execute(t.Context(), d, req, &stdout)
+		code, err := client.execute(t.Context(), d, req, t.TempDir(), &stdout)
 		if err != nil || code != 255 {
 			t.Fatalf("status: %d, %v; stderr: %q", code, err, stderr.Bytes())
 		}
@@ -57,14 +60,19 @@ func TestExecution(t *testing.T) {
 		req := worker.Request{
 			Protocol: worker.Protocol,
 			Argv:     []string{"sh", "-c", `sleep 30 & echo ready; wait`},
-			Dir:      ".",
+			Source:   workspace.Manifest{ID: strings.Repeat("b", 64), Dir: "."},
+			MaxJobs:  1,
 		}
 		// The worker cannot finish before the client reads the first chunk.
 		out := &cancelWriter{cancel: cancel}
-		_, err := client.execute(ctx, d, req, out)
+		_, err := client.execute(ctx, d, req, t.TempDir(), out)
 		if !errors.Is(err, context.Canceled) || out.String() != "ready\n" {
 			t.Fatalf("output %q, error %v", out.String(), err)
 		}
+	})
+
+	t.Run("working tree", func(t *testing.T) {
+		testWorkingTree(t, client, d)
 	})
 }
 
@@ -80,7 +88,7 @@ func (w *cancelWriter) Write(p []byte) (int, error) {
 
 func TestMissingExitStatus(t *testing.T) {
 	for _, input := range []string{`{"type":"stdout","data":"YWJj"}`, `{"type":"other"}`, `{"type":"exit","code":-1}`} {
-		if _, err := receive(strings.NewReader(input), io.Discard, io.Discard); err == nil {
+		if _, err := receive(json.NewDecoder(strings.NewReader(input)), io.Discard, io.Discard); err == nil {
 			t.Errorf("accepted invalid response %q", input)
 		}
 	}

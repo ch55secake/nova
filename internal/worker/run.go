@@ -14,37 +14,75 @@ import (
 	"time"
 )
 
-// Serve handles one non-interactive command. After the request, the open
-// control stream is the client's lease: EOF also cancels a disconnected run.
+// Serve holds the workspace and builder slot from the start of sync until
+// command completion. EOF cancels the reservation, including while queued.
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	var req Request
-	if err := json.NewDecoder(in).Decode(&req); err != nil {
+	dec := json.NewDecoder(in)
+	if err := dec.Decode(&req); err != nil {
 		return fmt.Errorf("read request: %w", err)
 	}
-	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || !filepath.IsLocal(req.Dir) {
+	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || req.MaxJobs < 1 || !validSource(req.Source) {
 		return errors.New("invalid execution request")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	synced := make(chan struct{})
 	go func() {
+		defer cancel()
+		var start Start
+		if err := dec.Decode(&start); err != nil || !start.Synced {
+			return
+		}
+		close(synced)
 		_, _ = io.Copy(io.Discard, in)
-		cancel()
 	}()
 
-	// Until source sync supplies a workspace, isolate each invocation and
-	// mirror only the caller's directory relative to its project root.
-	root, err := os.MkdirTemp("", "nova-")
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("create workspace: %w", err)
+		return err
 	}
-	defer func() { _ = os.RemoveAll(root) }()
+	root := filepath.Join(home, req.Source.Path())
+	// A second invocation for the same workspace must not occupy a builder
+	// slot while waiting for the first invocation to finish.
+	lock, err := acquire(ctx, filepath.Dir(root), 1)
+	if err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
+	defer func() { _ = lock.Close() }()
+	slot, err := acquire(ctx, filepath.Join(home, ".nova", "slots"), req.MaxJobs)
+	if err != nil {
+		return fmt.Errorf("reserve builder: %w", err)
+	}
+	defer func() { _ = slot.Close() }()
+	ready, err := prepare(ctx, root, req.Source)
+	if err != nil {
+		return fmt.Errorf("prepare workspace: %w", err)
+	}
+	enc := json.NewEncoder(out)
+	if err := enc.Encode(ready); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-synced:
+	}
+	if req.Source.Git {
+		if err := setHead(ctx, root, req.Source.Head); err != nil {
+			return fmt.Errorf("set workspace revision: %w", err)
+		}
+	}
+	return execute(ctx, cancel, enc, root, req)
+}
+
+func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, root string, req Request) error {
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
-	cmd.Dir = filepath.Join(root, req.Dir)
+	cmd.Dir = filepath.Join(root, req.Source.Dir)
 	if err := os.MkdirAll(cmd.Dir, 0o700); err != nil {
 		return fmt.Errorf("create working directory: %w", err)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	enc := json.NewEncoder(out)
 	var mu sync.Mutex
 	send := func(event Event) error {
 		mu.Lock()
@@ -70,7 +108,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 		return send(Event{Type: "exit", Code: code})
 	}
-	err = wait(ctx, cmd)
+	err := wait(ctx, cmd)
 	code := 0
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

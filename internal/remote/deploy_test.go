@@ -13,13 +13,19 @@ func localSSH(t *testing.T) SSH {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", filepath.Join(dir, "builder home"))
+	if err := os.MkdirAll(os.Getenv("HOME"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	script := `#!/bin/sh
-for arg do script=$arg; done
+while [ "$#" -gt 0 ] && [ "$1" != test ]; do shift; done
+shift
+cd "$HOME" || exit 1
+if [ "$1" = rsync ]; then exec "$@"; fi
 if [ -n "$TRUNCATE_UPLOAD" ]; then
-  exec /bin/sh -c "$script" </dev/null
+  exec /bin/sh -c "$*" </dev/null
 fi
-exec /bin/sh -c "$script"
+exec /bin/sh -c "$*"
 `
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -28,7 +34,7 @@ exec /bin/sh -c "$script"
 }
 
 const greeting = `#!/bin/sh
-echo '{"protocol":1,"platform":"linux/amd64"}'
+echo '{"protocol":2,"platform":"linux/amd64"}'
 `
 
 func TestWorkerLifecycle(t *testing.T) {
@@ -69,7 +75,7 @@ func TestTruncatedUpload(t *testing.T) {
 
 func TestRejectIncompatibleWorker(t *testing.T) {
 	client := localSSH(t)
-	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":1`, `"protocol":2`, 1)} {
+	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":2`, `"protocol":1`, 1)} {
 		platform := "linux/amd64"
 		if script == greeting {
 			platform = "darwin/arm64"
