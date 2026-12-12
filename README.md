@@ -6,6 +6,9 @@ Nova's first milestone is to run an existing build command on another
 machine over SSH, stream output locally, and bring the artifacts back.
 The CLI currently supports `--help` and `--version`.
 
+See the [architecture](docs/architecture.md) for how remote builds will work
+and the [roadmap](docs/roadmap.md) for milestones and acceptance tests.
+
 ## Run locally
 
 With Go 1.26 installed:
