@@ -23,8 +23,10 @@ func (s SSH) sync(ctx context.Context, run *build.Run, req worker.Request, enc *
 	if err := dec.Decode(&ready); err != nil {
 		return fmt.Errorf("reserve workspace on %s: %w", s.Host, err)
 	}
-	run.Queue = ready.Queue
-	run.Enter(build.Syncing)
+	run.RemoteRoot, run.Queue = ready.Root, ready.Queue
+	if err := run.Enter(build.Syncing); err != nil {
+		return err
+	}
 	dest := s.Host + ":" + req.Source.Path() + "/"
 	if ready.NeedGit {
 		// Use a private ref on the builder, never a configured Git remote.

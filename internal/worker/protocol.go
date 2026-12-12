@@ -6,7 +6,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 3
+const Protocol = 4
 
 type Hello struct {
 	Protocol int    `json:"protocol"`
@@ -24,6 +24,7 @@ type Request struct {
 // Ready is sent only once the reservation is held and the workspace is
 // prepared. The worker waits for explicit confirmation before execution.
 type Ready struct {
+	Root    string        `json:"root"`
 	NeedGit bool          `json:"need_git"`
 	Queue   time.Duration `json:"queue_ns"`
 }

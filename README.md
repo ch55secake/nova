@@ -54,11 +54,15 @@ nova go test -json ./... | jq 'select(.Action == "fail")'
 # Find a build and inspect its timings and transfers
 nova history -b aegis
 nova history show 42
+
+# Stream build events to an editor or agent
+nova run --json -- make build
 ```
 
 Put Nova flags before the command. Use `nova run --` when a program's name
 clashes with a Nova command. Nova preserves the exit status and keeps stdout
 and stderr separate. Press **Ctrl+C** to stop the remote process group.
 
-[Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) ·
+[Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
+[Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)

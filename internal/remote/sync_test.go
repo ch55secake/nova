@@ -48,7 +48,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		var out, stderr bytes.Buffer
 		client.Stderr = &stderr
 		result = build.Run{Started: time.Now(), Root: project.Root}
-		code, err := client.execute(t.Context(), d, req, &result, &out)
+		code, err := client.execute(t.Context(), d, req, &result, Streams{&out, &stderr})
 		if err != nil || code != 0 {
 			t.Fatalf("run %q: %v, status %d, stderr: %s", script, err, code, stderr.String())
 		}
@@ -143,7 +143,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 			Argv: []string{"touch", "target/should-not-run"},
 		}
 		r := &build.Run{Started: time.Now(), Root: project.Root}
-		if _, err := client.execute(t.Context(), d, req, r, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+		if _, err := client.execute(t.Context(), d, req, r, Streams{&bytes.Buffer{}, client.Stderr}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
 			t.Fatalf("expected rsync failure, got %v", err)
 		}
 		if r.Status != build.Syncing || r.ExitCode != nil {

@@ -28,17 +28,21 @@ func New(version string) *cobra.Command {
 	root.PersistentFlags().StringVarP(&selected, "builder", "b", "", "builder name")
 	root.Flags().SetInterspersed(false)
 	var c config.Config
-	root.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+	var opts runOptions
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if path == "" {
 			dir, err := os.UserConfigDir()
 			if err != nil {
-				return err
+				return opts.reject(cmd, err)
 			}
 			path = filepath.Join(dir, "nova", "config.toml")
 		}
 		var err error
 		c, err = config.Load(path)
-		return err
+		if err != nil {
+			return opts.reject(cmd, err)
+		}
+		return nil
 	}
 
 	builders := &cobra.Command{Use: "builders", Short: "Manage registered builders"}
@@ -136,28 +140,30 @@ func New(version string) *cobra.Command {
 			return probe(cmd, b.Host)
 		},
 	}
-	var artifacts []string
-	var noArtifacts bool
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
+			if opts.json || cmd != root {
+				return opts.reject(cmd, fmt.Errorf("expected a command; use nova run [flags] -- command [args...]"))
+			}
 			return cmd.Help()
 		}
 		b, err := resolve()
 		if err != nil {
-			return err
+			return opts.reject(cmd, err)
 		}
-		return runCommand(cmd, selected, b, args, artifacts, noArtifacts)
+		return opts.runCommand(cmd, selected, b, args)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
 		Short: "Sync the working tree and run a command on the builder",
-		Args:  cobra.MinimumNArgs(1),
+		Args:  cobra.ArbitraryArgs,
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
 	for _, cmd := range []*cobra.Command{root, run} {
-		cmd.Flags().StringArrayVar(&artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
-		cmd.Flags().BoolVar(&noArtifacts, "no-artifacts", false, "skip artifact retrieval")
+		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
+		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
+		cmd.Flags().BoolVar(&opts.noArtifacts, "no-artifacts", false, "skip artifact retrieval")
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")
 	}
 	root.AddCommand(builders, doctor, run, historyCommand(&selected))

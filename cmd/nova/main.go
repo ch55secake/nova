@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -15,17 +14,10 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := cli.New(version).ExecuteContext(ctx)
-	if ctx.Err() != nil {
-		os.Exit(130)
-	}
+	code, err := cli.ExitStatus(ctx, cli.New(version).ExecuteContext(ctx))
 	stop()
 	if err != nil {
-		var exit cli.ExitCode
-		if errors.As(err, &exit) {
-			os.Exit(int(exit))
-		}
 		fmt.Fprintln(os.Stderr, "nova:", err)
-		os.Exit(1)
 	}
+	os.Exit(code)
 }

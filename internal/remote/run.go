@@ -18,9 +18,16 @@ import (
 
 var ErrInterrupted = errors.New("SSH session interrupted")
 
+// Streams receive only the workload's bytes. SSH and Nova diagnostics
+// always go to SSH.Stderr, even when the workload is being captured.
+type Streams struct {
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
-func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, stdout io.Writer) (int, error) {
+func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams) (int, error) {
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
@@ -28,19 +35,22 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 		return 0, err
 	}
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs}
-	return s.execute(ctx, d, req, run, stdout)
+	return s.execute(ctx, d, req, run, streams)
 }
 
-func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run *build.Run, stdout io.Writer) (int, error) {
+func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run *build.Run, streams Streams) (int, error) {
 	run.Platform = d.Platform
-	run.Enter(build.Queued)
+	if err := run.Enter(build.Queued); err != nil {
+		return 0, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
 	// streams may even share a single non-thread-safe writer in a caller.
 	var mu sync.Mutex
 	s.Stderr = lockedWriter{&mu, s.Stderr}
-	stdout = lockedWriter{&mu, stdout}
+	streams.Stdout = lockedWriter{&mu, streams.Stdout}
+	streams.Stderr = lockedWriter{&mu, streams.Stderr}
 	// Only the locally computed digest enters the shell. The workload is
 	// encoded on stdin, which stays open until cancellation or worker exit.
 	cmd := s.Command(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" run`)
@@ -65,12 +75,12 @@ func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run 
 	var code int
 	streamErr := s.sync(ctx, run, req, enc, dec)
 	if streamErr == nil {
-		run.Enter(build.Running)
-		code, streamErr = receive(dec, stdout, s.Stderr, run)
+		code, streamErr = receive(dec, streams, s.Stderr, run)
 	}
 	if streamErr == nil && code == 0 && len(req.Artifacts) > 0 {
-		run.Enter(build.Retrieving)
-		streamErr = s.retrieve(ctx, run, req.Source.Path(), req.Artifacts)
+		if streamErr = run.Enter(build.Retrieving); streamErr == nil {
+			streamErr = s.retrieve(ctx, run, req.Source.Path(), req.Artifacts)
+		}
 		_ = in.Close()
 	}
 	if streamErr != nil {
@@ -105,7 +115,10 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-func receive(dec *json.Decoder, stdout, stderr io.Writer, run *build.Run) (int, error) {
+func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *build.Run) (int, error) {
+	if err := run.Enter(build.Running); err != nil {
+		return 0, err
+	}
 	for {
 		var event worker.Event
 		if err := dec.Decode(&event); err != nil {
@@ -114,16 +127,20 @@ func receive(dec *json.Decoder, stdout, stderr io.Writer, run *build.Run) (int, 
 		var dst io.Writer
 		switch event.Type {
 		case "stdout":
-			dst = stdout
+			dst = streams.Stdout
 		case "stderr":
-			dst = stderr
+			dst = streams.Stderr
+		case "diagnostic":
+			dst = diagnostics
 		case "exit", "artifact_error":
 			if event.Code < 0 || event.Code > 255 {
 				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
 			}
 			run.ExitCode, run.Execution = &event.Code, event.Execution
 			if event.Type == "artifact_error" {
-				run.Enter(build.Retrieving)
+				if err := run.Enter(build.Retrieving); err != nil {
+					return 0, err
+				}
 				return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
 			}
 			return event.Code, nil

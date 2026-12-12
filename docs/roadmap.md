@@ -5,16 +5,12 @@ persistent, isolated workspaces. Builds hold a workspace lock and builder slot
 through sync, execution and retrieval of configured artifacts, with live
 output, exit status propagation and process group cancellation. `nova history`
 shows concurrent builds, phase timings, transfer sizes and results from a
-local SQLite database.
+local SQLite database. Editors and agents can use
+[`nova run --json`](events.md) to follow the same phases, map diagnostics
+to a local worktree and collect the final result.
 
-The remaining milestones implement the [remote build design](architecture.md)
-in order. Each milestone has an observable completion criterion.
-
-| Milestone | Done when |
-| --- | --- |
-| Agent integration | Consume NDJSON from a subprocess, associate diagnostics with the right local worktree and observe a final build result. |
-
-Use the same phase transitions and timings for history and agent output.
+The next step is to measure the [remote build design](architecture.md)
+against real workloads.
 
 ## Acceptance workloads
 

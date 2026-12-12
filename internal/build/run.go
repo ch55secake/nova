@@ -25,18 +25,19 @@ type Artifact struct {
 }
 
 type Run struct {
-	ID        int64
-	Started   time.Time
-	Project   string
-	Root      string
-	Dir       string
-	Workspace string
-	Builder   string
-	Platform  string
-	Branch    string
-	Head      string
-	Dirty     bool
-	Argv      []string
+	ID         int64
+	Started    time.Time
+	Project    string
+	Root       string
+	RemoteRoot string
+	Dir        string
+	Workspace  string
+	Builder    string
+	Platform   string
+	Branch     string
+	Head       string
+	Dirty      bool
+	Argv       []string
 
 	Status      string
 	FailedPhase string
@@ -50,11 +51,19 @@ type Run struct {
 	Download    Transfer
 	Artifacts   []Artifact
 
-	OnChange func(*Run)
-	phaseAt  time.Time
+	OnPhase func(*Run) error
+	phaseAt time.Time
 }
 
-func (r *Run) Enter(phase string) {
+func (r *Run) Enter(phase string) error {
+	r.transition(phase)
+	if r.OnPhase != nil {
+		return r.OnPhase(r)
+	}
+	return nil
+}
+
+func (r *Run) transition(phase string) {
 	now := time.Now()
 	elapsed := now.Sub(r.phaseAt)
 	switch r.Status {
@@ -77,9 +86,6 @@ func (r *Run) Enter(phase string) {
 	}
 	r.Total = now.Sub(r.Started)
 	r.Status, r.phaseAt = phase, now
-	if r.OnChange != nil {
-		r.OnChange(r)
-	}
 }
 
 func (r *Run) Finish(ctx context.Context, err error, interrupted bool) {
@@ -97,5 +103,5 @@ func (r *Run) Finish(ctx context.Context, err error, interrupted bool) {
 	if status != "succeeded" {
 		r.FailedPhase = r.Status
 	}
-	r.Enter(status)
+	r.transition(status)
 }

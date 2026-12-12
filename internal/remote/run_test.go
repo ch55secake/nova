@@ -47,7 +47,7 @@ func TestExecution(t *testing.T) {
 			MaxJobs: 1,
 		}
 		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		code, err := client.execute(t.Context(), d, req, run, &stdout)
+		code, err := client.execute(t.Context(), d, req, run, Streams{&stdout, &stderr})
 		if err != nil || code != 255 {
 			t.Fatalf("status: %d, %v; stderr: %q", code, err, stderr.Bytes())
 		}
@@ -56,6 +56,24 @@ func TestExecution(t *testing.T) {
 		}
 		if run.ExitCode == nil || *run.ExitCode != 255 || run.Execution <= 0 || run.Sync <= 0 || run.Queue <= 0 {
 			t.Fatalf("missing command measurements: %+v", run)
+		}
+		if !strings.HasPrefix(stdout.String(), run.RemoteRoot+"/apps/cli\n") {
+			t.Fatalf("remote root %q does not match command directory: %q", run.RemoteRoot, stdout.String())
+		}
+	})
+
+	t.Run("startup diagnostics", func(t *testing.T) {
+		client := client
+		var diagnostics, workload bytes.Buffer
+		client.Stderr = &diagnostics
+		req := worker.Request{
+			Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"./does-not-exist"},
+			Source: workspace.Manifest{ID: strings.Repeat("b", 64), Dir: "."},
+		}
+		r := &build.Run{Started: time.Now(), Root: t.TempDir()}
+		code, err := client.execute(t.Context(), d, req, r, Streams{&workload, &workload})
+		if err != nil || code != 127 || workload.Len() != 0 || !strings.Contains(diagnostics.String(), "start command") {
+			t.Fatalf("exit %d, %v, output %q, diagnostics %q", code, err, workload.String(), diagnostics.String())
 		}
 	})
 
@@ -71,7 +89,7 @@ func TestExecution(t *testing.T) {
 		// The worker cannot finish before the client reads the first chunk.
 		out := &cancelWriter{cancel: cancel}
 		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		_, err := client.execute(ctx, d, req, run, out)
+		_, err := client.execute(ctx, d, req, run, Streams{out, client.Stderr})
 		if !errors.Is(err, context.Canceled) || out.String() != "ready\n" {
 			t.Fatalf("output %q, error %v", out.String(), err)
 		}
@@ -103,7 +121,7 @@ exit 255
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	client := SSH{Host: "test", Stderr: io.Discard}
 	run := &build.Run{Started: time.Now(), Root: t.TempDir()}
-	_, err := client.execute(t.Context(), Deployment{}, worker.Request{}, run, io.Discard)
+	_, err := client.execute(t.Context(), Deployment{}, worker.Request{}, run, Streams{io.Discard, io.Discard})
 	run.Finish(t.Context(), err, errors.Is(err, ErrInterrupted))
 	if run.Status != "interrupted" || run.FailedPhase != build.Running || run.ExitCode != nil {
 		t.Fatalf("lost session: %+v, %v", run, err)
@@ -122,7 +140,7 @@ func (w *cancelWriter) Write(p []byte) (int, error) {
 
 func TestMissingExitStatus(t *testing.T) {
 	for _, input := range []string{`{"type":"stdout","data":"YWJj"}`, `{"type":"other"}`, `{"type":"exit","code":-1}`} {
-		if _, err := receive(json.NewDecoder(strings.NewReader(input)), io.Discard, io.Discard, &build.Run{}); err == nil {
+		if _, err := receive(json.NewDecoder(strings.NewReader(input)), Streams{io.Discard, io.Discard}, io.Discard, &build.Run{}); err == nil {
 			t.Errorf("accepted invalid response %q", input)
 		}
 	}

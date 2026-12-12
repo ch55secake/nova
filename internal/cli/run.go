@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -22,45 +23,107 @@ func (code ExitCode) Error() string {
 	return fmt.Sprintf("command exited with status %d", code)
 }
 
-func runCommand(cmd *cobra.Command, name string, builder config.Builder, argv, artifacts []string, noArtifacts bool) (err error) {
+// ExitStatus is shared by the process and the terminal JSON event. Only
+// failures in Nova itself need an additional diagnostic.
+func ExitStatus(ctx context.Context, err error) (int, error) {
+	if ctx.Err() != nil {
+		return 130, nil
+	}
+	if err == nil {
+		return 0, nil
+	}
+	if code, ok := errors.AsType[ExitCode](err); ok {
+		return int(code), nil
+	}
+	return 1, err
+}
+
+type runOptions struct {
+	json        bool
+	artifacts   []string
+	noArtifacts bool
+}
+
+// Configuration and builder selection can fail before there is a history row.
+func (opts runOptions) reject(cmd *cobra.Command, err error) error {
+	if opts.json {
+		r := &build.Run{Started: time.Now(), Status: build.Preparing}
+		r.Finish(cmd.Context(), err, false)
+		_ = newEvents(cmd.OutOrStdout()).finish(cmd.Context(), r, err)
+	}
+	return err
+}
+
+func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder config.Builder, argv []string) error {
 	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return err
+		return opts.reject(cmd, err)
 	}
 	run.Root, run.Project, run.Dir = cwd, filepath.Base(cwd), "."
+	return opts.observe(cmd, run, func(streams remote.Streams) error {
+		project, err := workspace.Scan(cmd.Context(), cwd)
+		if err != nil {
+			return fmt.Errorf("scan working tree: %w", err)
+		}
+		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
+		run.Workspace = project.Source.ID
+		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
+		outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)
+		if err != nil {
+			return err
+		}
+		client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
+		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.MaxJobs, streams)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return ExitCode(code)
+		}
+		return nil
+	})
+}
+
+// Save each transition before publishing it so an event's build ID can be
+// looked up immediately, even while the command is still running.
+func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(remote.Streams) error) error {
+	streams := remote.Streams{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
+	var events *eventStream
+	if opts.json {
+		events = newEvents(cmd.OutOrStdout())
+		streams.Stdout = eventWriter{events, "stdout"}
+		streams.Stderr = eventWriter{events, "stderr"}
+	}
 	store, historyErr := history.Open()
 	if historyErr == nil {
 		defer func() { _ = store.Close() }()
-		run.OnChange = func(r *build.Run) {
-			historyErr = store.Save(r)
+	}
+	save := func() {
+		if store != nil {
+			historyErr = store.Save(run)
 		}
 	}
-	defer func() {
-		run.Finish(cmd.Context(), err, errors.Is(err, remote.ErrInterrupted))
-		if historyErr != nil {
-			cmd.PrintErrf("nova: record build history: %v\n", historyErr)
+	run.OnPhase = func(r *build.Run) error {
+		save()
+		if events != nil {
+			return events.phase(r)
 		}
-	}()
-	run.Enter(build.Preparing)
-	project, err := workspace.Scan(cmd.Context(), cwd)
-	if err != nil {
-		return fmt.Errorf("scan working tree: %w", err)
+		return nil
 	}
-	run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
-	run.Workspace = project.Source.ID
-	run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
-	outputs, err := project.Outputs(argv, artifacts, noArtifacts)
-	if err != nil {
-		return err
+	err := run.Enter(build.Preparing)
+	if err == nil {
+		err = execute(streams)
 	}
-	client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
-	code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.MaxJobs, cmd.OutOrStdout())
-	if err != nil {
-		return err
+	run.Finish(cmd.Context(), err, errors.Is(err, remote.ErrInterrupted))
+	save()
+	if historyErr != nil {
+		cmd.PrintErrf("nova: record build history: %v\n", historyErr)
 	}
-	if code != 0 {
-		return ExitCode(code)
+	if events != nil {
+		if writeErr := events.finish(cmd.Context(), run, err); err == nil {
+			return writeErr
+		}
 	}
-	return nil
+	return err
 }
