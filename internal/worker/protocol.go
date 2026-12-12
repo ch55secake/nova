@@ -6,18 +6,19 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 4
+const Protocol = 5
 
 type Hello struct {
-	Protocol int    `json:"protocol"`
-	Platform string `json:"platform"`
+	Protocol int      `json:"protocol"`
+	Platform string   `json:"platform"`
+	Capacity Capacity `json:"capacity"`
 }
 
 type Request struct {
 	Protocol  int                `json:"protocol"`
 	Argv      []string           `json:"argv"`
 	Source    workspace.Manifest `json:"source"`
-	MaxJobs   int                `json:"max_jobs"`
+	MaxJobs   int                `json:"max_jobs"` // zero selects automatic capacity
 	Artifacts []string           `json:"artifacts,omitempty"`
 }
 
@@ -25,6 +26,8 @@ type Request struct {
 // prepared. The worker waits for explicit confirmation before execution.
 type Ready struct {
 	Root    string        `json:"root"`
+	Replica int           `json:"replica"`
+	MaxJobs int           `json:"max_jobs"`
 	NeedGit bool          `json:"need_git"`
 	Queue   time.Duration `json:"queue_ns"`
 }

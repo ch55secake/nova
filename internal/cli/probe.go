@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/remote"
 	"github.com/spf13/cobra"
 )
@@ -40,10 +41,10 @@ func probe(cmd *cobra.Command, host string) error {
 	return nil
 }
 
-func deploy(cmd *cobra.Command, host string) error {
+func deploy(cmd *cobra.Command, builder config.Builder) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 	defer cancel()
-	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
+	client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
 	d, err := client.Deploy(ctx)
 	if err != nil {
 		return err
@@ -52,6 +53,14 @@ func deploy(cmd *cobra.Command, host string) error {
 	if d.Reused {
 		action = "Reused"
 	}
-	cmd.Printf("%s %s worker %s on %s\n", action, d.Platform, d.Digest[:12], host)
+	cmd.Printf("%s %s worker %s on %s\n", action, d.Platform, d.Digest[:12], builder.Host)
+	limit, mode := builder.JobLimit(), "fixed"
+	if limit == 0 {
+		limit, mode = d.Capacity.Jobs(), "auto"
+		if d.Capacity.Pressure {
+			mode += ", memory pressure"
+		}
+	}
+	cmd.Printf("Max jobs: %d (%s, %d CPUs, %.1f GiB RAM)\n", limit, mode, d.Capacity.CPUs, float64(d.Capacity.Memory)/(1<<30))
 	return nil
 }

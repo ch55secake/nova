@@ -30,6 +30,36 @@ Nova stores registrations in `~/Library/Application Support/nova/config.toml`
 on macOS or `$XDG_CONFIG_HOME/nova/config.toml` (normally
 `~/.config/nova/config.toml`) on Linux. Use `--config PATH` for a separate file.
 
+## Parallel builds
+
+Run multiple `nova` commands from separate terminals or agents, even in
+the same checkout. They share the builder account's slots. When all slots
+are busy, the next command waits before syncing. Ctrl+C cancels a queued
+command too.
+
+New builders use `auto`. The worker budgets four CPUs and 6 GiB of RAM per
+build, based on a clean desktop compilation. It takes the smaller whole
+number of jobs that fit, with a minimum of one. For example, a 10-CPU,
+16 GiB builder normally runs two builds; a 24-CPU, 64 GiB builder runs six.
+This limits simultaneous commands, not the compiler threads inside them.
+
+The worker rechecks capacity while waiting. macOS memory pressure or less
+than 6 GiB available on Linux reduces the limit to one until memory recovers.
+Running jobs finish normally. Linux also accounts for Go's CPU quota and
+affinity detection and cgroup v2 memory limits.
+
+```sh
+nova builders show aegis                 # local setting
+nova builders deploy aegis               # current limit and builder resources
+nova builders set aegis --max-jobs 1     # fixed limit for future commands
+nova builders set aegis --max-jobs auto  # restore automatic sizing
+```
+
+Existing numeric `max_jobs` settings, including the previous default of `1`,
+stay fixed. Use `--max-jobs auto` to remove the override. Use the same setting
+on clients sharing a builder account; each invocation applies its own limit
+to the shared slots.
+
 ## Working files
 
 Nova uses the nearest `nova.toml` or Git worktree root, falling back to the
@@ -53,11 +83,12 @@ Names match at any depth. Paths containing a slash match relative to the
 project root; a trailing slash restricts a pattern to directories. These
 rules filter working files, not the contents of Git history.
 
-The worker keeps one workspace under `~/.nova/workspaces/` per client and
-worktree. It removes previously synced files that disappear locally and keeps
-remote-only files such as compiler caches. Builds in the same workspace queue
-before syncing. Separate worktrees can run concurrently up to `--max-jobs`
-(default `1`).
+The worker prefers the primary workspace under `~/.nova/workspaces/` for
+each client and worktree. Overlapping builds use other persistent copies,
+each with its own Git index, source files and build directory. The worker
+removes previously synced files that disappear locally and keeps remote-only
+files such as compiler caches. A new copy starts cold: run dependent steps
+in a single command if they need to share generated files.
 
 ## Build artifacts
 
@@ -89,6 +120,10 @@ Downloads are staged before installation. Files replace their local counterparts
 directories merge without deleting unrelated local files. Executable bits and
 relative symlinks inside bundles are preserved. Requested paths cannot traverse
 symlinks, use `..` or address Git metadata.
+
+Nova serializes retrieval into the same local project. If two builds return
+the same file, the last installation wins. Use separate worktrees or distinct
+output paths to keep both results.
 
 ## Local build history
 

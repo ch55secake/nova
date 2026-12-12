@@ -15,7 +15,7 @@ import (
 
 const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
 
-func (s SSH) sync(ctx context.Context, run *build.Run, req worker.Request, enc *json.Encoder, dec *json.Decoder) error {
+func (s SSH) sync(ctx context.Context, run *build.Run, req *worker.Request, enc *json.Encoder, dec *json.Decoder) error {
 	if err := enc.Encode(req); err != nil {
 		return fmt.Errorf("send request to %s: %w", s.Host, err)
 	}
@@ -23,7 +23,12 @@ func (s SSH) sync(ctx context.Context, run *build.Run, req worker.Request, enc *
 	if err := dec.Decode(&ready); err != nil {
 		return fmt.Errorf("reserve workspace on %s: %w", s.Host, err)
 	}
-	run.RemoteRoot, run.Queue = ready.Root, ready.Queue
+	if ready.Replica < 0 || ready.Replica >= ready.MaxJobs || (req.MaxJobs != 0 && ready.MaxJobs != req.MaxJobs) {
+		return fmt.Errorf("invalid workspace reservation from %s: replica %d, limit %d", s.Host, ready.Replica, ready.MaxJobs)
+	}
+	req.Source = req.Source.Replica(ready.Replica)
+	run.MaxJobs = ready.MaxJobs
+	run.Workspace, run.RemoteRoot, run.Queue = req.Source.ID, ready.Root, ready.Queue
 	if err := run.Enter(build.Syncing); err != nil {
 		return err
 	}

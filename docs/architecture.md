@@ -48,10 +48,10 @@ explicitly. The builder platform does not determine a cross-compiler's target.
    matching Go worker to a temporary file and atomically install it under
    `~/.nova/workers/<sha256>/`. Start it over SSH for this invocation.
    Versioned paths let an older build finish during an upgrade.
-3. **Reserve.** The worker acquires a builder slot and an exclusive workspace
-   lock before any source changes. Start with one slot per builder. Hold the
-   reservation through artifact retrieval, including transfers over separate
-   SSH connections.
+3. **Reserve.** The worker checks [builder capacity](configuration.md#parallel-builds)
+   and acquires a slot and an exclusive workspace lock before any source
+   changes. Hold both through artifact retrieval, including transfers over
+   separate SSH connections.
 4. **Sync.** Prepare Git metadata and overlay the local files as described
    below. Abort on transfer failure rather than building a partial tree.
 5. **Run.** The worker starts the process, streams output and reports its
@@ -72,8 +72,10 @@ The worker exits after the invocation; it needs no listening port or daemon.
 Key persistent workspaces by client identity, repository and canonical local
 worktree path. For plain directories use the canonical project path. A branch
 switch reuses the workspace; two linked worktrees get separate directories
-even if they point at the same commit. Sessions sharing one worktree queue
-behind the same lock.
+even if they point at the same commit. For overlapping builds from one
+worktree, lock the lowest free replica, preferring the original workspace.
+Its index is independent of the builder slot. The client and worker both
+derive the transfer path from the worktree ID and replica index.
 
 For Git projects, transfer missing objects directly from the local repository
 to `refs/nova/source` in the workspace repository. Set its detached HEAD and

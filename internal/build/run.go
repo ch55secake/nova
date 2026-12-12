@@ -32,6 +32,7 @@ type Run struct {
 	RemoteRoot string
 	Dir        string
 	Workspace  string
+	MaxJobs    int
 	Builder    string
 	Platform   string
 	Branch     string

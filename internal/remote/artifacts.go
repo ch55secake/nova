@@ -2,16 +2,44 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
+
+// Concurrent builds may target the same local bundle, even from different
+// builders. Protect the rsync link source and the whole multi-file install.
+func lockDestination(ctx context.Context, root *os.Root) (*os.File, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return dir, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = dir.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = dir.Close()
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
 
 func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths []string) error {
 	local, err := os.OpenRoot(run.Root)
@@ -19,6 +47,11 @@ func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths 
 		return fmt.Errorf("open artifact destination: %w", err)
 	}
 	defer func() { _ = local.Close() }()
+	lock, err := lockDestination(ctx, local)
+	if err != nil {
+		return fmt.Errorf("lock artifact destination: %w", err)
+	}
+	defer func() { _ = lock.Close() }()
 	for _, path := range paths {
 		if err := workspace.CheckArtifact(local, path, false); err != nil {
 			return fmt.Errorf("local artifact %q: %w", path, err)

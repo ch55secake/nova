@@ -18,7 +18,15 @@ type Config struct {
 
 type Builder struct {
 	Host    string `toml:"host"`
-	MaxJobs int    `toml:"max_jobs"`
+	MaxJobs *int   `toml:"max_jobs,omitempty"`
+}
+
+// An omitted limit asks the builder to size itself at admission time.
+func (b Builder) JobLimit() int {
+	if b.MaxJobs == nil {
+		return 0
+	}
+	return *b.MaxJobs
 }
 
 var alias = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
@@ -37,7 +45,7 @@ func (c Config) validate() error {
 				return fmt.Errorf("%q is excluded from the builder fleet", value)
 			}
 		}
-		if b.MaxJobs < 1 {
+		if b.MaxJobs != nil && *b.MaxJobs < 1 {
 			return fmt.Errorf("builder %q: max_jobs must be positive", name)
 		}
 	}

@@ -24,7 +24,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err := dec.Decode(&req); err != nil {
 		return fmt.Errorf("read request: %w", err)
 	}
-	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || req.MaxJobs < 1 || !validSource(req.Source) {
+	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || req.MaxJobs < 0 || !validSource(req.Source) {
 		return errors.New("invalid execution request")
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -44,26 +44,22 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	root := filepath.Join(home, req.Source.Path())
-	// A second invocation for the same workspace must not occupy a builder
-	// slot while waiting for the first invocation to finish.
 	queued := time.Now()
-	lock, err := acquire(ctx, filepath.Dir(root), 1)
+	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
+	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs)
 	if err != nil {
-		return fmt.Errorf("lock workspace: %w", err)
+		return fmt.Errorf("reserve builder and workspace: %w", err)
 	}
-	defer func() { _ = lock.Close() }()
-	slot, err := acquire(ctx, filepath.Join(home, ".nova", "slots"), req.MaxJobs)
-	if err != nil {
-		return fmt.Errorf("reserve builder: %w", err)
-	}
-	defer func() { _ = slot.Close() }()
+	defer r.release()
 	waited := time.Since(queued)
+	req.Source = req.Source.Replica(r.replica)
+	root := filepath.Join(home, req.Source.Path())
 	ready, err := prepare(ctx, root, req.Source)
 	if err != nil {
 		return fmt.Errorf("prepare workspace: %w", err)
 	}
 	ready.Root, ready.Queue = root, waited
+	ready.Replica, ready.MaxJobs = r.replica, r.limit
 	enc := json.NewEncoder(out)
 	if err := enc.Encode(ready); err != nil {
 		return err

@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,26 @@ import (
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
+
+func TestCancelWaitingForArtifactDestination(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	first, err := lockDestination(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	err = (SSH{}).retrieve(ctx, &build.Run{Root: dir}, "src", []string{"target/bundle"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second writer did not wait for the first: %v", err)
+	}
+}
 
 func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	root := t.TempDir()

@@ -28,6 +28,7 @@ func run() error {
 	hello := worker.Hello{
 		Protocol: worker.Protocol,
 		Platform: runtime.GOOS + "/" + runtime.GOARCH,
+		Capacity: worker.Measure(),
 	}
 	return json.NewEncoder(os.Stdout).Encode(hello)
 }

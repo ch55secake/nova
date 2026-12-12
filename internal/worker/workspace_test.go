@@ -48,48 +48,65 @@ func TestWorkspaceHeldThroughRetrieval(t *testing.T) {
 		t.Fatalf("exit: %+v, %v", event, err)
 	}
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	queued, stop := context.WithTimeout(ctx, 150*time.Millisecond)
-	defer stop()
-	if _, err := acquire(queued, dir, 1); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("workspace available during retrieval: %v", err)
+	slots := filepath.Join(home, ".nova", "slots")
+	for _, path := range []string{dir, slots} {
+		if f, _, err := firstFree(path, 1); err != nil || f != nil {
+			t.Fatalf("%s reservation lost during retrieval: %v", path, err)
+		}
 	}
 	_ = control.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquire(ctx, dir, 1)
+	lock, err := reserve(ctx, slots, dir, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = lock.Close()
+	lock.release()
 }
 
 func TestReservationCapacity(t *testing.T) {
-	dir := t.TempDir()
-	first, err := acquire(t.Context(), dir, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := acquire(t.Context(), dir, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = second.Close() }()
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	slots, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, err := acquire(ctx, dir, 2); !errors.Is(err, context.DeadlineExceeded) {
+	first, err := reserve(ctx, slots, dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := reserve(ctx, slots, dir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.replica != 0 || second.replica != 1 || first.limit < 1 {
+		t.Fatalf("reservations: %+v, %+v", first, second)
+	}
+	queued, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer stop()
+	if _, err := reserve(queued, slots, other, 2); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected queued reservation to time out, got %v", err)
 	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
+	first.release()
+	// A drop to one job under memory pressure must still count busy slot 1.
+	if r, err := tryReserve(slots, other, 1); err != nil || r != nil {
+		t.Fatalf("admitted another job after shrinking: %+v, %v", r, err)
 	}
-	ctx, cancel = context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	next, err := acquire(ctx, dir, 1)
+	next, err := reserve(ctx, slots, other, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = next.Close()
+	if next.replica != 0 {
+		t.Fatalf("unused worktree skipped its primary: %+v", next)
+	}
+	next.release()
+	second.release()
+	reused, err := reserve(ctx, slots, dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reused.release()
+	if reused.replica != 0 {
+		t.Fatal("did not return to the warm primary")
+	}
 }
 
 func TestReconcileConfinesStaleFiles(t *testing.T) {

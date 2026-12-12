@@ -51,7 +51,7 @@ func TestJSONBuild(t *testing.T) {
 	cmd.SetErr(&diagnostics)
 	r := &build.Run{
 		Started: time.Now(), Builder: "aegis", Argv: []string{"make", "two words", "", "--json"},
-		Root: "/local/tree", RemoteRoot: "/builder/tree", Dir: "apps/cli", Workspace: "workspace-a",
+		Root: "/local/tree", RemoteRoot: "/builder/tree", Dir: "apps/cli", Workspace: "workspace-a", MaxJobs: 3,
 	}
 	opts := runOptions{json: true}
 	err := opts.observe(cmd, r, func(streams remote.Streams) error {
@@ -94,7 +94,7 @@ func TestJSONBuild(t *testing.T) {
 			phases = append(phases, event["phase"].(string))
 		case "workspace":
 			root, remoteRoot = event["local_root"].(string), event["remote_root"].(string)
-			if root != r.Root || remoteRoot != r.RemoteRoot || event["dir"] != r.Dir || event["workspace_id"] != r.Workspace {
+			if root != r.Root || remoteRoot != r.RemoteRoot || event["dir"] != r.Dir || event["workspace_id"] != r.Workspace || event["max_jobs"] != 3.0 {
 				t.Fatalf("wrong workspace: %v", event)
 			}
 		case "output":

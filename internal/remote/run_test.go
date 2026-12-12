@@ -102,6 +102,9 @@ func TestExecution(t *testing.T) {
 	t.Run("working tree", func(t *testing.T) {
 		testWorkingTree(t, client, d)
 	})
+	t.Run("overlapping builds", func(t *testing.T) {
+		testOverlappingBuilds(t, client, d)
+	})
 	t.Run("artifacts", func(t *testing.T) {
 		testArtifacts(t, client, d)
 	})
@@ -111,7 +114,7 @@ func TestLostSession(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 read -r request
-echo '{"need_git":false}'
+echo '{"need_git":false,"max_jobs":1}'
 read -r start
 exit 255
 `
