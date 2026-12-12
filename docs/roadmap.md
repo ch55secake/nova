@@ -2,15 +2,14 @@
 
 The CLI registers builders, deploys workers and syncs local working trees to
 persistent, isolated workspaces. Builds hold a workspace lock and builder slot
-through sync and execution, with live output, exit status propagation and
-process group cancellation.
+through sync, execution and retrieval of configured artifacts, with live
+output, exit status propagation and process group cancellation.
 
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
 | Milestone | Done when |
 | --- | --- |
-| Artifact retrieval | Return only the requested files or directories after success. Report missing outputs and reject destinations outside the project. |
 | Local history | Query SQLite records for simultaneous runs, including phase timings, transfer sizes and failed or interrupted builds. |
 | Agent integration | Consume NDJSON from a subprocess, associate diagnostics with the right local worktree and observe a final build result. |
 
@@ -19,7 +18,7 @@ agent output use the same measurements.
 
 ## Acceptance workloads
 
-1. **Nova on both builders.** Run `nova run --artifact bin/nova -- make build`
+1. **Nova on both builders.** Run `nova make build`
    from separate worktrees on Aegis and Rake. Check each returned binary's
    platform and execute `--version` on the matching OS.
 2. **Caelum CLI.** Run `nova make cli` from Atheon with the example

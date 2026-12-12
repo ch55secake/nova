@@ -1,4 +1,4 @@
-# Builders and sync
+# Configuring Nova
 
 ## SSH and builder selection
 
@@ -58,3 +58,34 @@ worktree. It removes previously synced files that disappear locally and keeps
 remote-only files such as compiler caches. Builds in the same workspace queue
 before syncing. Separate worktrees can run concurrently up to `--max-jobs`
 (default `1`).
+
+## Build artifacts
+
+Add a rule to `nova.toml` to copy specific outputs back to the same paths
+under your local project root. For example, to retrieve a Rust binary:
+
+```toml
+[[artifacts]]
+command = ["cargo", "build", "--release"]
+paths = ["target/release/myapp"]
+```
+
+The full command and arguments must match exactly. `nova cargo build` won't
+match this rule. Upload exclusions such as `target/` don't affect retrieval.
+With no matching rule, outputs stay on the builder.
+
+```sh
+# Replace the configured paths for this run
+nova run --artifact dist --artifact reports/summary.txt -- make build
+
+# Leave all outputs on the builder
+nova run --no-artifacts -- make build
+```
+
+Paths are relative to the project root even when running from a subdirectory.
+Use literal file or directory names. Nova skips retrieval on command failure
+and reports a failed build if a requested output is missing or transfer fails.
+Downloads are staged before installation. Files replace their local counterparts;
+directories merge without deleting unrelated local files. Executable bits and
+relative symlinks inside bundles are preserved. Requested paths cannot traverse
+symlinks, use `..` or address Git metadata.

@@ -12,10 +12,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ch55secake/nova/internal/workspace"
 )
 
-// Serve holds the workspace and builder slot from the start of sync until
-// command completion. EOF cancels the reservation, including while queued.
+// Serve holds the workspace and builder slot through artifact retrieval.
+// EOF releases the reservation, including while queued.
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	var req Request
 	dec := json.NewDecoder(in)
@@ -119,7 +121,33 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	} else if err != nil {
 		return err
 	}
-	return send(Event{Type: "exit", Code: code})
+	if code != 0 || len(req.Artifacts) == 0 {
+		return send(Event{Type: "exit", Code: code})
+	}
+	if err := checkOutputs(root, req.Artifacts); err != nil {
+		return send(Event{Type: "artifact_error", Data: []byte(err.Error())})
+	}
+	if err := send(Event{Type: "exit"}); err != nil {
+		return err
+	}
+	// The client uses a separate rsync connection. Keep the workspace
+	// reserved until it closes the control stream, even after exit status 0.
+	<-ctx.Done()
+	return nil
+}
+
+func checkOutputs(root string, paths []string) error {
+	tree, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tree.Close() }()
+	for _, path := range paths {
+		if err := workspace.CheckArtifact(tree, path, true); err != nil {
+			return fmt.Errorf("remote artifact %q: %w", path, err)
+		}
+	}
+	return nil
 }
 
 type stream struct {

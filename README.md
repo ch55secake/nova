@@ -27,12 +27,12 @@ your command with `nova`. For example, in a checkout of Nova itself:
 
 ```sh
 nova make build
-nova ./bin/nova --version
+./bin/nova --version
 ```
 
-**Build outputs stay on the builder.** The second command runs the binary
-from the first build. Each Git worktree gets its own persistent workspace,
-so repeated builds reuse compiler caches.
+This project's [nova.toml](nova.toml) brings `bin/nova` back after a successful
+build. The second command runs it locally, so choose a builder matching your
+platform. Each Git worktree has its own remote workspace and warm caches.
 
 ## Examples
 
@@ -44,9 +44,9 @@ nova -b rake uname -sm
 # Pass flags through to Cargo and its test runner
 nova cargo test --release -- --nocapture
 
-# Install dependencies and build in the same remote workspace
+# Reuse remote dependencies and bring back the built site
 nova npm ci
-nova run -- npm run build
+nova run --artifact dist -- npm run build
 
 # Run tests remotely and filter failures locally
 nova go test -json ./... | jq 'select(.Action == "fail")'
@@ -56,5 +56,5 @@ Put Nova flags before the command. Use `nova run --` when a program's name
 clashes with a Nova command. Nova preserves the exit status and keeps stdout
 and stderr separate. Press **Ctrl+C** to stop the remote process group.
 
-[Builders and sync](docs/configuration.md) · [Architecture](docs/architecture.md) ·
+[Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)

@@ -137,6 +137,8 @@ func New(version string) *cobra.Command {
 			return probe(cmd, b.Host)
 		},
 	}
+	var artifacts []string
+	var noArtifacts bool
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return cmd.Help()
@@ -145,7 +147,7 @@ func New(version string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return runCommand(cmd, b, args)
+		return runCommand(cmd, b, args, artifacts, noArtifacts)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
@@ -154,6 +156,11 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
+	for _, cmd := range []*cobra.Command{root, run} {
+		cmd.Flags().StringArrayVar(&artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
+		cmd.Flags().BoolVar(&noArtifacts, "no-artifacts", false, "skip artifact retrieval")
+		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")
+	}
 	root.AddCommand(builders, doctor, run)
 	return root
 }

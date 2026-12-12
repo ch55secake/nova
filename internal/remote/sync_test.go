@@ -35,17 +35,17 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 	}
 	run := func(cwd, script string) string {
 		t.Helper()
-		root, src, err := workspace.Scan(t.Context(), cwd)
+		project, err := workspace.Scan(t.Context(), cwd)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req := worker.Request{
-			Protocol: worker.Protocol, MaxJobs: 1, Source: src,
+			Protocol: worker.Protocol, MaxJobs: 1, Source: project.Source,
 			Argv: []string{"sh", "-ec", script},
 		}
 		var out, stderr bytes.Buffer
 		client.Stderr = &stderr
-		code, err := client.execute(t.Context(), d, req, root, &out)
+		code, err := client.execute(t.Context(), d, req, project.Root, &out)
 		if err != nil || code != 0 {
 			t.Fatalf("run %q: %v, status %d, stderr: %s", script, err, code, stderr.String())
 		}
@@ -125,15 +125,15 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-		root, src, err := workspace.Scan(t.Context(), dir)
+		project, err := workspace.Scan(t.Context(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req := worker.Request{
-			Protocol: worker.Protocol, MaxJobs: 1, Source: src,
+			Protocol: worker.Protocol, MaxJobs: 1, Source: project.Source,
 			Argv: []string{"touch", "target/should-not-run"},
 		}
-		if _, err := client.execute(t.Context(), d, req, root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+		if _, err := client.execute(t.Context(), d, req, project.Root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exit status 23") {
 			t.Fatalf("expected rsync failure, got %v", err)
 		}
 	})
