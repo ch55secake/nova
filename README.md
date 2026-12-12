@@ -39,12 +39,13 @@ limit](docs/configuration.md#parallel-builds) from its CPUs and memory.
 ## Examples
 
 ```sh
-# Use a second builder for one command
-nova builders add rake
+# Pin one command to a second builder
+nova builders add rake --fallback aegis
 nova -b rake uname -sm
 
-# Let Rake take commands when Aegis is full
+# Allow overflow both ways. Try Rake first for just this test run.
 nova builders set aegis --fallback rake
+nova --prefer rake go test ./...
 
 # Pass flags through to Cargo and its test runner
 nova cargo test --release -- --nocapture

@@ -192,21 +192,29 @@ func TestJSONFlags(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Chdir(t.TempDir())
 	config := filepath.Join(home, "config.toml")
-	if _, err := run(config, "builders", "add", "test"); err != nil {
+	if _, err := run(config, "builders", "add", "aegis"); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"run", "--json", "--artifact", "../outside", "--", "make", "two words", "", "--json"},
-		{"--json", "--artifact", "../outside", "make", "two words", "", "--json"},
+	if _, err := run(config, "builders", "add", "rake", "--fallback", "aegis"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		builder string
+		args    []string
+	}{
+		{"rake", []string{"run", "--prefer", "rake", "--json", "--artifact", "../outside", "--"}},
+		{"rake", []string{"--prefer", "rake", "--json", "--artifact", "../outside"}},
+		{"aegis", []string{"--json", "--artifact", "../outside"}},
 	} {
-		out, err := run(config, args...)
+		out, err := run(config, append(tc.args, "make", "two words", "", "--json", "--prefer", "other")...)
 		events := readEvents(t, out)
 		last := events[len(events)-1]
 		if err == nil || !strings.Contains(err.Error(), "../outside") || last["error"] != err.Error() || last["failed_phase"] != "preparing" {
 			t.Fatalf("preparation: %v, %v", last, err)
 		}
-		if len(events) != 2 || !slices.Equal(events[0]["argv"].([]any), []any{"make", "two words", "", "--json"}) {
-			t.Fatalf("argv: %v", events[0])
+		if len(events) != 2 || events[0]["builder"] != tc.builder ||
+			!slices.Equal(events[0]["argv"].([]any), []any{"make", "two words", "", "--json", "--prefer", "other"}) {
+			t.Fatalf("expected builder %s and unmodified arguments: %v", tc.builder, events[0])
 		}
 	}
 	out, err := run(config, "run", "--json", "-b", "unknown", "--", "make")

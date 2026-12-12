@@ -28,7 +28,7 @@ func TestBuilderLifecycle(t *testing.T) {
 		}
 	}
 	check("Registered", "builders", "add", "rake", "--host", "linux-box", "--max-jobs", "1")
-	check("Registered", "builders", "add", "aegis")
+	check("Registered", "builders", "add", "aegis", "--fallback", "rake")
 	check("  aegis\taegis\n* rake\tlinux-box", "builders", "list")
 	check("Max jobs: auto", "builders", "show", "aegis")
 	check("Max jobs: 1", "builders", "show", "rake")
@@ -36,6 +36,7 @@ func TestBuilderLifecycle(t *testing.T) {
 	check("Host: linux-box\nMax jobs: 4\nDefault: true", "builders", "show", "rake")
 	check("", "builders", "set", "rake", "--fallback", "aegis")
 	check("Max jobs: 4\nDefault: true\nFallback: aegis", "builders", "show", "rake")
+	check("Default: false\nFallback: rake", "builders", "show", "aegis")
 	check("", "builders", "set", "rake", "--max-jobs", "auto")
 	check("Host: linux-box\nMax jobs: auto\nDefault: true\nFallback: aegis", "builders", "show", "rake")
 	if _, err := run(path, "builders", "remove", "aegis"); err == nil {
