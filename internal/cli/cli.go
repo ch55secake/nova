@@ -91,6 +91,8 @@ func New(version string) *cobra.Command {
 			return nil
 		case "test", "doctor":
 			return probe(cmd, b.Host)
+		case "deploy":
+			return deploy(cmd, b.Host)
 		case "default":
 			c.Default = name
 		case "remove":
@@ -106,6 +108,7 @@ func New(version string) *cobra.Command {
 		&cobra.Command{Use: "default NAME", Short: "Select the default builder", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "remove NAME", Short: "Remove a local registration", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "test NAME", Short: "Check SSH and remote tools", Args: cobra.ExactArgs(1), RunE: existing},
+		&cobra.Command{Use: "deploy NAME", Short: "Install or verify the on-demand worker", Args: cobra.ExactArgs(1), RunE: existing},
 	)
 	var selected string
 	doctor := &cobra.Command{

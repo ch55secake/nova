@@ -44,7 +44,7 @@ explicitly. The builder platform does not determine a cross-compiler's target.
    default builder and record the queued build locally.
 2. **Connect.** Probe the remote platform over SSH. If needed, upload the
    matching Go worker to a temporary file and atomically install it under
-   `~/.nova/workers/<version>/`. Start it over SSH for this invocation.
+   `~/.nova/workers/<sha256>/`. Start it over SSH for this invocation.
    Versioned paths let an older build finish during an upgrade.
 3. **Reserve.** The worker acquires a builder slot and an exclusive workspace
    lock before any source changes. Start with one slot per builder. Hold the

@@ -1,0 +1,82 @@
+package remote
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Exercise the real installation scripts with a local shell and isolated HOME.
+func localSSH(t *testing.T) SSH {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(dir, "builder home"))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	script := `#!/bin/sh
+for arg do script=$arg; done
+if [ -n "$TRUNCATE_UPLOAD" ]; then
+  exec /bin/sh -c "$script" </dev/null
+fi
+exec /bin/sh -c "$script"
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return SSH{Host: "test", Stderr: &bytes.Buffer{}}
+}
+
+const greeting = `#!/bin/sh
+echo '{"protocol":1,"platform":"linux/amd64"}'
+`
+
+func TestWorkerLifecycle(t *testing.T) {
+	client := localSSH(t)
+	deploy := func(binary string, reused bool) string {
+		t.Helper()
+		d, err := client.deploy(t.Context(), "linux/amd64", []byte(binary))
+		if err != nil || d.Reused != reused {
+			t.Fatalf("deploy: %+v, %v, stderr: %v", d, err, client.Stderr)
+		}
+		return filepath.Join(os.Getenv("HOME"), ".nova", "workers", d.Digest, "nova-worker")
+	}
+	old := deploy(greeting, false)
+	deploy(greeting, true)
+	if err := os.WriteFile(old, []byte("corrupt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deploy(greeting, false)
+	next := deploy(greeting+"# upgrade\n", false)
+	if next == old {
+		t.Fatal("upgrade reused the old worker path")
+	}
+	deploy(greeting, true)
+}
+
+func TestTruncatedUpload(t *testing.T) {
+	client := localSSH(t)
+	t.Setenv("TRUNCATE_UPLOAD", "1")
+	_, err := client.deploy(t.Context(), "linux/amd64", []byte(greeting))
+	if err == nil || !strings.Contains(client.Stderr.(*bytes.Buffer).String(), "checksum mismatch") {
+		t.Fatalf("expected checksum failure, got %v, %v", err, client.Stderr)
+	}
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".nova", "workers", "*", "*"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("incomplete upload left files: %v, %v", files, err)
+	}
+}
+
+func TestRejectIncompatibleWorker(t *testing.T) {
+	client := localSSH(t)
+	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":1`, `"protocol":2`, 1)} {
+		platform := "linux/amd64"
+		if script == greeting {
+			platform = "darwin/arm64"
+		}
+		_, err := client.deploy(t.Context(), platform, []byte(script))
+		if err == nil || !strings.Contains(err.Error(), "unexpected worker") {
+			t.Fatalf("accepted incompatible greeting: %v", err)
+		}
+	}
+}

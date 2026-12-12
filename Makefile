@@ -1,10 +1,16 @@
 GO ?= go
 GOLANGCI_LINT_VERSION ?= v2.14.0
 
-.PHONY: build test lint check clean
+WORKERS := internal/remote/assets/nova-worker
 
-build:
+.PHONY: build workers test lint check clean
+
+build: workers
 	$(GO) build -trimpath -o bin/nova ./cmd/nova
+
+workers:
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -buildvcs=false -ldflags="-s -w" -o $(WORKERS)-darwin-arm64 ./cmd/nova-worker
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -buildvcs=false -ldflags="-s -w" -o $(WORKERS)-linux-amd64 ./cmd/nova-worker
 
 test:
 	$(GO) test ./...
@@ -15,4 +21,4 @@ lint:
 check: build test lint
 
 clean:
-	rm -f bin/nova
+	rm -f bin/nova $(WORKERS)-darwin-arm64 $(WORKERS)-linux-amd64
