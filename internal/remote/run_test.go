@@ -1,0 +1,87 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ch55secake/nova/internal/worker"
+)
+
+// Exercise both ends of the wire with the host's native worker. Tests also
+// run in clean checkouts before any cross-compiled assets have been built.
+func TestExecution(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "nova-worker")
+	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/nova-worker").CombinedOutput(); err != nil {
+		t.Fatalf("build worker: %v: %s", err, out)
+	}
+	client := localSSH(t)
+	d := Deployment{Digest: "test"}
+	dir := filepath.Join(os.Getenv("HOME"), ".nova", "workers", d.Digest)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(dir, "nova-worker")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("binary output and status", func(t *testing.T) {
+		client := client
+		var stdout, stderr bytes.Buffer
+		client.Stderr = &stderr
+		req := worker.Request{
+			Protocol: worker.Protocol,
+			Argv: []string{"sh", "-c", `printf '%s\n' "$PWD" "$@"; printf '\000\377' >&2; exit 255`,
+				"_", "two words", "", "$(uname)", "--help"},
+			Dir: "apps/cli",
+		}
+		code, err := client.execute(t.Context(), d, req, &stdout)
+		if err != nil || code != 255 {
+			t.Fatalf("status: %d, %v; stderr: %q", code, err, stderr.Bytes())
+		}
+		if !strings.HasSuffix(stdout.String(), "/apps/cli\ntwo words\n\n$(uname)\n--help\n") || stderr.String() != "\x00\xff" {
+			t.Fatalf("stdout: %q, stderr: %q", stdout.Bytes(), stderr.Bytes())
+		}
+	})
+
+	t.Run("stream then cancel", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		req := worker.Request{
+			Protocol: worker.Protocol,
+			Argv:     []string{"sh", "-c", `sleep 30 & echo ready; wait`},
+			Dir:      ".",
+		}
+		// The worker cannot finish before the client reads the first chunk.
+		out := &cancelWriter{cancel: cancel}
+		_, err := client.execute(ctx, d, req, out)
+		if !errors.Is(err, context.Canceled) || out.String() != "ready\n" {
+			t.Fatalf("output %q, error %v", out.String(), err)
+		}
+	})
+}
+
+type cancelWriter struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (w *cancelWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	return w.Buffer.Write(p)
+}
+
+func TestMissingExitStatus(t *testing.T) {
+	for _, input := range []string{`{"type":"stdout","data":"YWJj"}`, `{"type":"other"}`, `{"type":"exit","code":-1}`} {
+		if _, err := receive(strings.NewReader(input), io.Discard, io.Discard); err == nil {
+			t.Errorf("accepted invalid response %q", input)
+		}
+	}
+}

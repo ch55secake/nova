@@ -2,10 +2,9 @@
 
 A distributed build engine for your personal compute fleet.
 
-Nova's first milestone is to run an existing build command on another
-machine over SSH, stream output locally, and bring the artifacts back.
-The CLI manages builders, checks their SSH environments and deploys workers.
-Remote build execution is planned.
+Nova runs non-interactive commands over SSH, streams stdout and stderr to
+your terminal and returns the command's exit status. Source sync and artifact
+retrieval are upcoming milestones.
 
 See the [architecture](docs/architecture.md) for how remote builds will work
 and the [roadmap](docs/roadmap.md) for milestones and acceptance tests.
@@ -52,7 +51,34 @@ Settings live in `~/Library/Application Support/nova/config.toml` on macOS
 or `$XDG_CONFIG_HOME/nova/config.toml` (normally `~/.config/nova/config.toml`)
 on Linux. Pass `--config PATH` to use a separate file.
 
+## Run a remote command
+
+```sh
+nova uname -sm
+nova -b rake git --version
+nova run -- sh -c 'printf "started\n"; sleep 2; printf "done\n"'
+```
+
+Nova uses the default builder unless you specify `-b NAME`. Put Nova flags
+before the executable. Everything after it belongs to the remote program,
+including `--help` and `--`. Use `nova run --` for names that collide with
+Nova commands. Arguments go directly to the program; invoke a shell explicitly
+for remote pipelines or redirects.
+
+Each run starts in an empty temporary workspace on the builder. Nova mirrors
+your directory relative to the nearest `nova.toml` or Git worktree root.
+For example, running `nova pwd` from `apps/cli` prints a remote path ending
+in `/apps/cli`. Local files aren't uploaded yet. Nova removes the temporary
+workspace when the command ends.
+
+The command gets no interactive terminal or stdin. Ctrl+C cancels the remote
+process group and exits with status 130. Losing the SSH session also cancels
+the workload.
+
 ## Deploy a worker
+
+Nova deploys the worker automatically before running a command. To install or
+verify it separately:
 
 ```sh
 nova builders deploy aegis
@@ -64,7 +90,7 @@ amd64. Deployment checks the remote platform and uploads the matching binary
 over SSH only when needed. The builder needs `sha256sum` or `shasum`, but
 doesn't need Go. Nova verifies the checksum before installing under
 `~/.nova/workers/<sha256>/nova-worker` and checks the worker's protocol and
-platform. The worker exits after this handshake. Older versions stay available
+platform. A standalone deployment exits after the handshake. Older versions stay available
 for clients that still use them.
 
 ## Releases
