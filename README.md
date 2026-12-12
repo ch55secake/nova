@@ -4,7 +4,8 @@ A distributed build engine for your personal compute fleet.
 
 Nova's first milestone is to run an existing build command on another
 machine over SSH, stream output locally, and bring the artifacts back.
-The CLI currently supports `--help` and `--version`.
+The CLI currently manages builders and checks their SSH environments.
+Remote build execution is planned.
 
 See the [architecture](docs/architecture.md) for how remote builds will work
 and the [roadmap](docs/roadmap.md) for milestones and acceptance tests.
@@ -23,6 +24,33 @@ With Go 1.26 installed:
 make build
 ./bin/nova --help
 ```
+
+## Register a builder
+
+Use the same aliases you use with `ssh`. Registration is local and the first
+builder becomes the default. `--host` lets the Nova name differ from the SSH
+alias. Set usernames, keys, ports and jump hosts in your SSH config.
+
+```sh
+nova builders add aegis
+nova builders add rake --host rake --max-jobs 1
+nova builders list
+nova builders show rake
+nova doctor
+nova doctor -b rake
+nova builders default rake
+nova builders test aegis
+```
+
+`doctor` and `builders test` use non-interactive SSH. Connect with `ssh`
+first to establish host trust. The checks report the OS, architecture,
+Git and rsync versions, and the paths to Go and Cargo if installed.
+`nova builders remove NAME` only removes local settings. Removing the
+default clears it without redirecting future work to another machine.
+
+Settings live in `~/Library/Application Support/nova/config.toml` on macOS
+or `$XDG_CONFIG_HOME/nova/config.toml` (normally `~/.config/nova/config.toml`)
+on Linux. Pass `--config PATH` to use a separate file.
 
 ## Releases
 
