@@ -16,7 +16,7 @@ permissions:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@8599fbed69505247a6c79a5c133ed62ba6c1261b
+    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@f7910827c4135986494b97b810b71a109d7abb04
     with:
       binary-name: nova
       prepare-target: workers
