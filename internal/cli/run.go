@@ -74,7 +74,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder confi
 			return err
 		}
 		client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
-		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.MaxJobs, streams)
+		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams)
 		if err != nil {
 			return err
 		}

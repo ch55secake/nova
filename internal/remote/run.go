@@ -73,7 +73,7 @@ func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run 
 	dec := json.NewDecoder(out)
 	enc := json.NewEncoder(in)
 	var code int
-	streamErr := s.sync(ctx, run, req, enc, dec)
+	streamErr := s.sync(ctx, run, &req, enc, dec)
 	if streamErr == nil {
 		code, streamErr = receive(dec, streams, s.Stderr, run)
 	}

@@ -21,6 +21,7 @@ type Deployment struct {
 	Platform string
 	Digest   string
 	Reused   bool
+	Capacity worker.Capacity
 }
 
 func (s SSH) Deploy(ctx context.Context) (Deployment, error) {
@@ -101,5 +102,6 @@ func (s SSH) deploy(ctx context.Context, platform string, data []byte) (Deployme
 	if hello.Protocol != worker.Protocol || hello.Platform != platform {
 		return Deployment{}, fmt.Errorf("unexpected worker protocol %d or platform %q", hello.Protocol, hello.Platform)
 	}
+	d.Capacity = hello.Capacity
 	return d, nil
 }

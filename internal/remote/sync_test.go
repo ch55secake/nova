@@ -2,6 +2,8 @@ package remote
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,61 @@ import (
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
+
+// Start a second build while the first worker is holding its outputs.
+// Both commands write to the same relative path from different local edits.
+func testOverlappingBuilds(t *testing.T, client SSH, d Deployment) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	const artifact = "target/output"
+	buildEdit := func(r *build.Run, edit string) error {
+		if err := os.WriteFile(filepath.Join(dir, "input"), []byte(edit), 0o600); err != nil {
+			return err
+		}
+		p, err := workspace.Scan(ctx, dir)
+		if err != nil {
+			return err
+		}
+		req := worker.Request{
+			Protocol: worker.Protocol, MaxJobs: 2, Source: p.Source, Artifacts: []string{artifact},
+			Argv: []string{"sh", "-ec", `test -d .git; mkdir -p target; cp input target/output`},
+		}
+		r.Root, r.Started = p.Root, time.Now()
+		var out bytes.Buffer
+		client.Stderr = &out
+		if code, err := client.execute(ctx, d, req, r, Streams{&out, &out}); err != nil || code != 0 {
+			return fmt.Errorf("build %s: status %d, %v: %s", edit, code, err, out.String())
+		}
+		got, err := os.ReadFile(filepath.Join(dir, artifact))
+		if err != nil || string(got) != edit {
+			return fmt.Errorf("build %s returned %q: %v", edit, got, err)
+		}
+		return nil
+	}
+	var first, second, next build.Run
+	first.OnPhase = func(r *build.Run) error {
+		if r.Status == build.Retrieving {
+			return buildEdit(&second, "second")
+		}
+		return nil
+	}
+	if err := buildEdit(&first, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if first.RemoteRoot == second.RemoteRoot || first.Workspace == second.Workspace || second.MaxJobs != 2 {
+		t.Fatalf("expected distinct reservations: %+v, %+v", first, second)
+	}
+	if err := buildEdit(&next, "next"); err != nil {
+		t.Fatal(err)
+	}
+	if next.RemoteRoot != first.RemoteRoot {
+		t.Fatal("did not reuse primary workspace")
+	}
+}
 
 // Run real Git and rsync against the local SSH stand-in, including a second
 // invocation against a warm workspace and a separate linked worktree.

@@ -32,7 +32,9 @@ nova make build
 
 This project's [nova.toml](nova.toml) brings `bin/nova` back after a successful
 build. The second command runs it locally, so choose a builder matching your
-platform. Each Git worktree has its own remote workspace and warm caches.
+platform. Run another command from the same checkout while a build is in
+progress and Nova gives it a separate workspace. The builder [sets its job
+limit](docs/configuration.md#parallel-builds) from its CPUs and memory.
 
 ## Examples
 

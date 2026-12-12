@@ -4,47 +4,15 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/ch55secake/nova/internal/workspace"
 )
-
-// Each lock is held by an open file description. Disconnects and worker
-// crashes release it without stale PID files or a platform-specific CLI.
-func acquire(ctx context.Context, dir string, count int) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	for {
-		for i := 0; i < count; i++ {
-			f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%d.lock", i)), os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				return nil, err
-			}
-			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			if err == nil {
-				return f, nil
-			}
-			_ = f.Close()
-			if !errors.Is(err, syscall.EWOULDBLOCK) {
-				return nil, err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-}
 
 func validSource(m workspace.Manifest) bool {
 	if _, err := hex.DecodeString(m.ID); err != nil || len(m.ID) != 64 || !fs.ValidPath(m.Dir) {

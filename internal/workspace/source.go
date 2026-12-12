@@ -29,6 +29,15 @@ func (m Manifest) Path() string {
 	return ".nova/workspaces/" + m.ID + "/src"
 }
 
+// Replica zero keeps the original workspace and caches. Both ends derive
+// transfer paths from the local ID and a number, never a remote shell path.
+func (m Manifest) Replica(index int) Manifest {
+	if index != 0 {
+		m.ID = fmt.Sprintf("%s-%d", m.ID, index)
+	}
+	return m
+}
+
 type Project struct {
 	Root      string   `toml:"-"`
 	Source    Manifest `toml:"-"`

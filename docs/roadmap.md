@@ -23,7 +23,8 @@ against real workloads.
    exit, then fix it without committing and rebuild.
 3. **Concurrent sessions.** Start builds from two Caelum worktrees with
    different edits. Verify each result reflects its own files. Repeat from
-   one worktree and verify the second sync waits for the first retrieval.
+   one worktree and verify overlapping builds use different workspaces.
+   Confirm the next build queues when all builder slots are occupied.
 4. **Native macOS package.** Run `nova make app` on Aegis. Verify the returned
    `Caelum.app` with `codesign --verify --deep --strict`, check its embedded
    revision against local HEAD and launch it on Atheon.

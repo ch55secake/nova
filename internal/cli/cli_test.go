@@ -27,10 +27,15 @@ func TestBuilderLifecycle(t *testing.T) {
 			t.Fatalf("%v: got %q, %v; want %q", args, got, err, want)
 		}
 	}
-	check("Registered", "builders", "add", "rake", "--host", "linux-box", "--max-jobs", "2")
+	check("Registered", "builders", "add", "rake", "--host", "linux-box", "--max-jobs", "1")
 	check("Registered", "builders", "add", "aegis")
 	check("  aegis\taegis\n* rake\tlinux-box", "builders", "list")
-	check("Max jobs: 2", "builders", "show", "rake")
+	check("Max jobs: auto", "builders", "show", "aegis")
+	check("Max jobs: 1", "builders", "show", "rake")
+	check("", "builders", "set", "rake", "--max-jobs", "4")
+	check("Host: linux-box\nMax jobs: 4\nDefault: true", "builders", "show", "rake")
+	check("", "builders", "set", "rake", "--max-jobs", "auto")
+	check("Host: linux-box\nMax jobs: auto\nDefault: true", "builders", "show", "rake")
 	check("", "builders", "default", "aegis")
 	check("* aegis", "builders", "list")
 	check("", "builders", "remove", "aegis")
@@ -49,6 +54,11 @@ func TestRejectInvalidChanges(t *testing.T) {
 		{"add", "other", "--host=-oProxyCommand=bad"},
 		{"add", "other", "--host", "GT3RS.local"},
 		{"add", "other", "--max-jobs", "0"},
+		{"set", "unknown", "--max-jobs", "2"},
+		{"set", "aegis"},
+		{"set", "aegis", "--max-jobs", "0"},
+		{"set", "aegis", "--max-jobs", "-1"},
+		{"set", "aegis", "--max-jobs", "lots"},
 		{"default", "unknown"},
 	} {
 		if _, err := run(path, append([]string{"builders"}, args...)...); err == nil {

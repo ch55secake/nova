@@ -6,10 +6,23 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/spf13/cobra"
 )
+
+func jobLimit(cmd *cobra.Command) (*int, error) {
+	value, _ := cmd.Flags().GetString("max-jobs")
+	if value == "auto" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return nil, fmt.Errorf("--max-jobs must be auto or a positive integer")
+	}
+	return &n, nil
+}
 
 func New(version string) *cobra.Command {
 	root := &cobra.Command{
@@ -47,7 +60,6 @@ func New(version string) *cobra.Command {
 
 	builders := &cobra.Command{Use: "builders", Short: "Manage registered builders"}
 	var host string
-	var jobs int
 	add := &cobra.Command{
 		Use: "add NAME", Short: "Register an SSH alias locally", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -61,6 +73,10 @@ func New(version string) *cobra.Command {
 			if len(c.Builders) == 0 {
 				c.Default = name
 			}
+			jobs, err := jobLimit(cmd)
+			if err != nil {
+				return err
+			}
 			c.Builders[name] = config.Builder{Host: host, MaxJobs: jobs}
 			if err := c.Save(path); err != nil {
 				return err
@@ -70,7 +86,8 @@ func New(version string) *cobra.Command {
 		},
 	}
 	add.Flags().StringVar(&host, "host", "", "SSH alias (defaults to NAME)")
-	add.Flags().IntVar(&jobs, "max-jobs", 1, "maximum concurrent builds")
+	const jobHelp = "concurrent builds: auto or a positive integer"
+	add.Flags().String("max-jobs", "auto", jobHelp)
 	list := &cobra.Command{
 		Use: "list", Short: "List builders (* marks the default)", Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
@@ -94,12 +111,23 @@ func New(version string) *cobra.Command {
 		}
 		switch cmd.Name() {
 		case "show":
-			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %d\nDefault: %t\n", name, b.Host, b.MaxJobs, name == c.Default)
+			jobs := "auto"
+			if b.MaxJobs != nil {
+				jobs = strconv.Itoa(*b.MaxJobs)
+			}
+			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %s\nDefault: %t\n", name, b.Host, jobs, name == c.Default)
 			return nil
 		case "test":
 			return probe(cmd, b.Host)
 		case "deploy":
-			return deploy(cmd, b.Host)
+			return deploy(cmd, b)
+		case "set":
+			jobs, err := jobLimit(cmd)
+			if err != nil {
+				return err
+			}
+			b.MaxJobs = jobs
+			c.Builders[name] = b
 		case "default":
 			c.Default = name
 		case "remove":
@@ -110,7 +138,10 @@ func New(version string) *cobra.Command {
 		}
 		return c.Save(path)
 	}
-	builders.AddCommand(add, list,
+	set := &cobra.Command{Use: "set NAME --max-jobs auto|N", Short: "Set a builder's concurrency limit", Args: cobra.ExactArgs(1), RunE: existing}
+	set.Flags().String("max-jobs", "auto", jobHelp)
+	_ = set.MarkFlagRequired("max-jobs")
+	builders.AddCommand(add, list, set,
 		&cobra.Command{Use: "show NAME", Short: "Show local builder settings", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "default NAME", Short: "Select the default builder", Args: cobra.ExactArgs(1), RunE: existing},
 		&cobra.Command{Use: "remove NAME", Short: "Remove a local registration", Args: cobra.ExactArgs(1), RunE: existing},

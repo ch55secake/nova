@@ -23,7 +23,7 @@ Read events in order and ignore additional fields and unknown event types.
 | Type | Fields |
 | --- | --- |
 | `phase` | `phase` and `elapsed_ns` since the invocation started. The `preparing` event also includes `builder` and the workload's `argv` array. |
-| `workspace` | `workspace_id`, builder `platform`, absolute `local_root` and `remote_root`, and project-relative working directory `dir`. |
+| `workspace` | `workspace_id`, builder `platform`, job limit at admission (`max_jobs`), absolute `local_root` and `remote_root`, and project-relative working directory `dir`. |
 | `output` | `stream` (`stdout` or `stderr`), `encoding` (`utf8` or `base64`) and `data`. |
 | `artifact` | Project-relative `path` and `size_bytes` for each installed file or directory. |
 | `result` | Final `status`, `exit_code`, `timings_ns`, `upload` and `download`. See below for failure fields. |
@@ -45,8 +45,8 @@ data uses standard base64. Nova preserves the command's bytes and paths.
 
 To locate an absolute diagnostic inside `remote_root`, replace that directory
 prefix with `local_root`. Resolve command-relative paths such as `./main.go`
-against `local_root/dir`. Use the mapping from this build, since another Git
-worktree at the same revision has a different workspace.
+against `local_root/dir`. Use the mapping from this build: even commands
+from the same checkout can run in different remote workspaces.
 
 ## Reading the result
 
