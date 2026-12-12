@@ -1,0 +1,138 @@
+# How Nova will run a build
+
+This is the MVP design. The commands and configuration below are planned
+interfaces. See the [roadmap](roadmap.md) for implementation status.
+
+The developer edits files locally. Nova sends the working tree to one
+pre-provisioned machine, runs the existing build command there and brings
+back selected outputs. A build never requires a commit or a push.
+
+## CLI contract
+
+```sh
+nova builders add aegis
+nova builders add rake
+nova builders default aegis
+
+nova make cli
+nova -b rake cargo build --release
+nova run -- npm run build
+nova run --json -- cargo test -- --nocapture
+```
+
+The Go CLI uses Cobra for Nova commands. Parsing Nova flags stops at the
+workload name. `nova run --` disambiguates programs whose names collide with
+Nova commands. Pass arguments as an array, including empty arguments, without
+joining them into a remote shell command. Run from the same relative directory
+as the caller, even when syncing a larger project root.
+
+Builder registration is local and explicit. Store SSH aliases, the default
+builder and capacity limits in `nova/config.toml` under `os.UserConfigDir()`.
+Use OpenSSH's existing host, identity and connection settings. Atheon is
+the initial client; Aegis (`darwin/arm64`) and Rake (`linux/amd64`) are the
+initial builders. GT3RS is excluded. Telemetry never enrols builders.
+
+The builder provides Git, rsync and the project's toolchain in its
+non-interactive SSH environment. `nova doctor` should report missing tools
+and incompatible versions. A project can run `nova nix develop --command make build`
+explicitly. The builder platform does not determine a cross-compiler's target.
+
+## One invocation
+
+1. **Resolve.** Find the project root from `nova.toml`, otherwise the Git
+   worktree root, otherwise the current directory. Select the requested or
+   default builder and record the queued build locally.
+2. **Connect.** Probe the remote platform over SSH. If needed, upload the
+   matching Go worker to a temporary file and atomically install it under
+   `~/.nova/workers/<version>/`. Start it over SSH for this invocation.
+   Versioned paths let an older build finish during an upgrade.
+3. **Reserve.** The worker acquires a builder slot and an exclusive workspace
+   lock before any source changes. Start with one slot per builder. Hold the
+   reservation through artifact retrieval, including transfers over separate
+   SSH connections.
+4. **Sync.** Prepare Git metadata and overlay the local files as described
+   below. Abort on transfer failure rather than building a partial tree.
+5. **Run.** The worker starts the process, streams output and reports its
+   exit status over a versioned JSON protocol. Reserve worker stderr for
+   transport diagnostics. Keep the worker alive while the client retrieves
+   outputs.
+6. **Finish.** On success, retrieve selected artifacts. Release reservations
+   and record the result. Preserve a failing command's exit code. Report
+   transfer failures separately, including when the command succeeded.
+
+Ctrl+C requests cancellation of the remote process group. The worker must
+also terminate outstanding work on control-channel loss and reap children
+before releasing locks. Closing the local SSH process alone is insufficient.
+The worker exits after the invocation; it needs no listening port or daemon.
+
+## Worktrees and caches
+
+Key persistent workspaces by client identity, repository and canonical local
+worktree path. For plain directories use the canonical project path. A branch
+switch reuses the workspace; two linked worktrees get separate directories
+even if they point at the same commit. Sessions sharing one worktree queue
+behind the same lock.
+
+For Git projects, transfer missing objects directly from the local repository
+and establish the local HEAD in a real remote repository. Never copy the
+local `.git` directory or a linked worktree's `.git` pointer. Caelum's macOS
+packager uses both `git rev-parse --show-toplevel` and `git rev-parse HEAD`.
+
+Use incremental rsync to overlay tracked working files and non-ignored
+untracked files. If a file has both staged and unstaged edits, build its
+on-disk contents. Preserve executable bits and symlinks. Remove previously
+synced sources that disappeared, including renamed files, without deleting
+remote Git metadata or generated caches. Plain directories skip Git preparation.
+Exact staging state, submodules and Git LFS handling are outside the first MVP.
+
+Keep Rust `target/` and installed project dependencies local to each remote
+worktree. Let Cargo and Go share their normal per-user download caches and
+Go build cache. This avoids making unrelated Rust builds contend for one
+target directory.
+
+## Project configuration and artifacts
+
+Example `nova.toml` for Caelum:
+
+```toml
+[sync]
+exclude = ["target/", "node_modules/"]
+
+[[artifacts]]
+command = ["make", "cli"]
+paths = ["target/debug/caelum"]
+
+[[artifacts]]
+command = ["make", "app"]
+paths = ["target/aarch64-apple-darwin/release/bundle/macos/Caelum.app"]
+
+[[artifacts]]
+command = ["make", "build"]
+paths = [
+    "target/debug/caelum",
+    "target/aarch64-apple-darwin/release/bundle/macos/Caelum.app",
+]
+```
+
+Match the complete workload argument array exactly. With no matching rule,
+stream results only. `nova run --artifact bin/nova -- make build` overrides
+the configured paths; `nova run --no-artifacts -- make build` skips retrieval.
+Sync exclusions apply to uploads, so `target/` can still supply artifacts.
+Retrieve files or directories at their project-relative paths, preserve
+permissions and reject paths that escape either root.
+
+## Output and history
+
+In terminal mode, stream the command's stdout and stderr separately and send
+Nova diagnostics to stderr. In `--json` mode, stdout carries only NDJSON
+events. Keep this public interface independent of the worker protocol.
+Include a build ID, phase transitions, tagged output chunks, artifact paths
+and a terminal result. Report both workspace roots so Caelum can resolve
+diagnostics without Nova rewriting compiler output.
+
+The CLI owns a local SQLite database using `database/sql`, `modernc.org/sqlite`
+and WAL mode for concurrent clients. Record builder and platform, workspace,
+Git revision and dirty state, command and working directory, phase timings,
+transfer totals, artifacts, exit status and failure phase. Distinguish
+cancelled and interrupted builds from command failures. Leave full logs
+opt-in and omit environment variables by default.
