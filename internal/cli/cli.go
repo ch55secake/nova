@@ -1,0 +1,126 @@
+package cli
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/ch55secake/nova/internal/config"
+	"github.com/spf13/cobra"
+)
+
+func New(version string) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "nova",
+		Short:         "Manage remote build machines",
+		Version:       version,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	root.SetVersionTemplate("nova {{.Version}}\n")
+	root.SetOut(os.Stdout)
+	root.CompletionOptions.DisableDefaultCmd = true
+	var path string
+	root.PersistentFlags().StringVar(&path, "config", "", "path to user config.toml")
+	var c config.Config
+	root.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+		if path == "" {
+			dir, err := os.UserConfigDir()
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(dir, "nova", "config.toml")
+		}
+		var err error
+		c, err = config.Load(path)
+		return err
+	}
+
+	builders := &cobra.Command{Use: "builders", Short: "Manage registered builders"}
+	var host string
+	var jobs int
+	add := &cobra.Command{
+		Use: "add NAME", Short: "Register an SSH alias locally", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if _, ok := c.Builders[name]; ok {
+				return fmt.Errorf("builder %q already registered", name)
+			}
+			if host == "" {
+				host = name
+			}
+			if len(c.Builders) == 0 {
+				c.Default = name
+			}
+			c.Builders[name] = config.Builder{Host: host, MaxJobs: jobs}
+			if err := c.Save(path); err != nil {
+				return err
+			}
+			cmd.Printf("Registered %s (%s)\n", name, host)
+			return nil
+		},
+	}
+	add.Flags().StringVar(&host, "host", "", "SSH alias (defaults to NAME)")
+	add.Flags().IntVar(&jobs, "max-jobs", 1, "maximum concurrent builds")
+	list := &cobra.Command{
+		Use: "list", Short: "List builders (* marks the default)", Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) {
+			if len(c.Builders) == 0 {
+				cmd.Println("No builders registered. Run nova builders add NAME.")
+			}
+			for _, name := range slices.Sorted(maps.Keys(c.Builders)) {
+				marker := " "
+				if name == c.Default {
+					marker = "*"
+				}
+				cmd.Printf("%s %s\t%s\n", marker, name, c.Builders[name].Host)
+			}
+		},
+	}
+	existing := func(cmd *cobra.Command, args []string) error {
+		name := args[0]
+		b, ok := c.Builders[name]
+		if !ok {
+			return fmt.Errorf("unknown builder %q; run nova builders list", name)
+		}
+		switch cmd.Name() {
+		case "show":
+			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %d\nDefault: %t\n", name, b.Host, b.MaxJobs, name == c.Default)
+			return nil
+		case "test", "doctor":
+			return probe(cmd, b.Host)
+		case "default":
+			c.Default = name
+		case "remove":
+			delete(c.Builders, name)
+			if name == c.Default {
+				c.Default = ""
+			}
+		}
+		return c.Save(path)
+	}
+	builders.AddCommand(add, list,
+		&cobra.Command{Use: "show NAME", Short: "Show local builder settings", Args: cobra.ExactArgs(1), RunE: existing},
+		&cobra.Command{Use: "default NAME", Short: "Select the default builder", Args: cobra.ExactArgs(1), RunE: existing},
+		&cobra.Command{Use: "remove NAME", Short: "Remove a local registration", Args: cobra.ExactArgs(1), RunE: existing},
+		&cobra.Command{Use: "test NAME", Short: "Check SSH and remote tools", Args: cobra.ExactArgs(1), RunE: existing},
+	)
+	var selected string
+	doctor := &cobra.Command{
+		Use: "doctor", Short: "Check the selected builder over SSH", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if selected == "" {
+				selected = c.Default
+			}
+			if selected == "" {
+				return fmt.Errorf("no default builder; register one or specify --builder NAME")
+			}
+			return existing(cmd, []string{selected})
+		},
+	}
+	doctor.Flags().StringVarP(&selected, "builder", "b", "", "builder name")
+	root.AddCommand(builders, doctor)
+	return root
+}

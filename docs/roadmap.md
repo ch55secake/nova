@@ -1,6 +1,7 @@
 # Nova roadmap
 
-The CLI skeleton, repository checks and branch protection are in place.
+The CLI supports local builder registration, default selection and SSH
+diagnostics. Aegis has been probed; live verification on Rake is pending.
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
