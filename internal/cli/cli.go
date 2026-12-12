@@ -114,16 +114,15 @@ func New(version string) *cobra.Command {
 		&cobra.Command{Use: "deploy NAME", Short: "Install or verify the on-demand worker", Args: cobra.ExactArgs(1), RunE: existing},
 	)
 	resolve := func() (config.Builder, error) {
-		name := selected
-		if name == "" {
-			name = c.Default
+		if selected == "" {
+			selected = c.Default
 		}
-		if name == "" {
+		if selected == "" {
 			return config.Builder{}, fmt.Errorf("no default builder; register one or specify --builder NAME")
 		}
-		b, ok := c.Builders[name]
+		b, ok := c.Builders[selected]
 		if !ok {
-			return config.Builder{}, fmt.Errorf("unknown builder %q; run nova builders list", name)
+			return config.Builder{}, fmt.Errorf("unknown builder %q; run nova builders list", selected)
 		}
 		return b, nil
 	}
@@ -147,7 +146,7 @@ func New(version string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return runCommand(cmd, b, args, artifacts, noArtifacts)
+		return runCommand(cmd, selected, b, args, artifacts, noArtifacts)
 	}
 	run := &cobra.Command{
 		Use:   "run [flags] -- command [args...]",
@@ -161,6 +160,6 @@ func New(version string) *cobra.Command {
 		cmd.Flags().BoolVar(&noArtifacts, "no-artifacts", false, "skip artifact retrieval")
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")
 	}
-	root.AddCommand(builders, doctor, run)
+	root.AddCommand(builders, doctor, run, historyCommand(&selected))
 	return root
 }

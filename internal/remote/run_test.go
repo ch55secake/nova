@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
@@ -45,12 +46,16 @@ func TestExecution(t *testing.T) {
 			Source:  workspace.Manifest{ID: strings.Repeat("a", 64), Dir: "apps/cli"},
 			MaxJobs: 1,
 		}
-		code, err := client.execute(t.Context(), d, req, t.TempDir(), &stdout)
+		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
+		code, err := client.execute(t.Context(), d, req, run, &stdout)
 		if err != nil || code != 255 {
 			t.Fatalf("status: %d, %v; stderr: %q", code, err, stderr.Bytes())
 		}
 		if !strings.HasSuffix(stdout.String(), "/apps/cli\ntwo words\n\n$(uname)\n--help\n") || stderr.String() != "\x00\xff" {
 			t.Fatalf("stdout: %q, stderr: %q", stdout.Bytes(), stderr.Bytes())
+		}
+		if run.ExitCode == nil || *run.ExitCode != 255 || run.Execution <= 0 || run.Sync <= 0 || run.Queue <= 0 {
+			t.Fatalf("missing command measurements: %+v", run)
 		}
 	})
 
@@ -65,9 +70,14 @@ func TestExecution(t *testing.T) {
 		}
 		// The worker cannot finish before the client reads the first chunk.
 		out := &cancelWriter{cancel: cancel}
-		_, err := client.execute(ctx, d, req, t.TempDir(), out)
+		run := &build.Run{Started: time.Now(), Root: t.TempDir()}
+		_, err := client.execute(ctx, d, req, run, out)
 		if !errors.Is(err, context.Canceled) || out.String() != "ready\n" {
 			t.Fatalf("output %q, error %v", out.String(), err)
+		}
+		run.Finish(ctx, err, errors.Is(err, ErrInterrupted))
+		if run.Status != "cancelled" || run.FailedPhase != build.Running || run.ExitCode == nil || *run.ExitCode != 130 {
+			t.Fatalf("cancellation: %+v", run)
 		}
 	})
 
@@ -77,6 +87,27 @@ func TestExecution(t *testing.T) {
 	t.Run("artifacts", func(t *testing.T) {
 		testArtifacts(t, client, d)
 	})
+}
+
+func TestLostSession(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+read -r request
+echo '{"need_git":false}'
+read -r start
+exit 255
+`
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	client := SSH{Host: "test", Stderr: io.Discard}
+	run := &build.Run{Started: time.Now(), Root: t.TempDir()}
+	_, err := client.execute(t.Context(), Deployment{}, worker.Request{}, run, io.Discard)
+	run.Finish(t.Context(), err, errors.Is(err, ErrInterrupted))
+	if run.Status != "interrupted" || run.FailedPhase != build.Running || run.ExitCode != nil {
+		t.Fatalf("lost session: %+v, %v", run, err)
+	}
 }
 
 type cancelWriter struct {
@@ -91,7 +122,7 @@ func (w *cancelWriter) Write(p []byte) (int, error) {
 
 func TestMissingExitStatus(t *testing.T) {
 	for _, input := range []string{`{"type":"stdout","data":"YWJj"}`, `{"type":"other"}`, `{"type":"exit","code":-1}`} {
-		if _, err := receive(json.NewDecoder(strings.NewReader(input)), io.Discard, io.Discard); err == nil {
+		if _, err := receive(json.NewDecoder(strings.NewReader(input)), io.Discard, io.Discard, &build.Run{}); err == nil {
 			t.Errorf("accepted invalid response %q", input)
 		}
 	}

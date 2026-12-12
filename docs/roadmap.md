@@ -3,18 +3,18 @@
 The CLI registers builders, deploys workers and syncs local working trees to
 persistent, isolated workspaces. Builds hold a workspace lock and builder slot
 through sync, execution and retrieval of configured artifacts, with live
-output, exit status propagation and process group cancellation.
+output, exit status propagation and process group cancellation. `nova history`
+shows concurrent builds, phase timings, transfer sizes and results from a
+local SQLite database.
 
 The remaining milestones implement the [remote build design](architecture.md)
 in order. Each milestone has an observable completion criterion.
 
 | Milestone | Done when |
 | --- | --- |
-| Local history | Query SQLite records for simultaneous runs, including phase timings, transfer sizes and failed or interrupted builds. |
 | Agent integration | Consume NDJSON from a subprocess, associate diagnostics with the right local worktree and observe a final build result. |
 
-Capture phase events and timings as execution is implemented so history and
-agent output use the same measurements.
+Use the same phase transitions and timings for history and agent output.
 
 ## Acceptance workloads
 

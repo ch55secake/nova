@@ -1,6 +1,10 @@
 package worker
 
-import "github.com/ch55secake/nova/internal/workspace"
+import (
+	"time"
+
+	"github.com/ch55secake/nova/internal/workspace"
+)
 
 const Protocol = 3
 
@@ -20,7 +24,8 @@ type Request struct {
 // Ready is sent only once the reservation is held and the workspace is
 // prepared. The worker waits for explicit confirmation before execution.
 type Ready struct {
-	NeedGit bool `json:"need_git"`
+	NeedGit bool          `json:"need_git"`
+	Queue   time.Duration `json:"queue_ns"`
 }
 
 type Start struct {
@@ -30,7 +35,8 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
-	Type string `json:"type"`
-	Data []byte `json:"data,omitempty"`
-	Code int    `json:"code,omitempty"`
+	Type      string        `json:"type"`
+	Data      []byte        `json:"data,omitempty"`
+	Code      int           `json:"code,omitempty"`
+	Execution time.Duration `json:"execution_ns,omitempty"`
 }

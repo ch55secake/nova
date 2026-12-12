@@ -9,11 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-func (s SSH) retrieve(ctx context.Context, root, source string, paths []string) error {
-	local, err := os.OpenRoot(root)
+func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths []string) error {
+	local, err := os.OpenRoot(run.Root)
 	if err != nil {
 		return fmt.Errorf("open artifact destination: %w", err)
 	}
@@ -27,22 +28,32 @@ func (s SSH) retrieve(ctx context.Context, root, source string, paths []string) 
 	// Stage on the destination filesystem so interrupted transfers never
 	// truncate an existing binary. Only the workspace ID enters the SSH
 	// command; artifact names travel as a NUL-delimited list on stdin.
-	stage, err := os.MkdirTemp(root, ".nova-artifacts-")
+	stage, err := os.MkdirTemp(run.Root, ".nova-artifacts-")
 	if err != nil {
 		return fmt.Errorf("stage artifacts: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 	// The project is the staging directory's parent. Reuse unchanged local
 	// files by checksum rather than downloading a warm build again.
-	cmd := exec.CommandContext(ctx, "rsync", "-rltpc", "--link-dest=..", "--from0", "--files-from=-",
+	cmd := exec.CommandContext(ctx, "rsync", "-rltpc", "--stats", "--link-dest=..", "--from0", "--files-from=-",
 		"-e", transferSSH, s.Host+":"+source+"/", stage+"/")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	cmd.Stderr = s.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := transfer(cmd, &run.Download); err != nil {
 		return fmt.Errorf("retrieve artifacts from %s: %w", s.Host, err)
 	}
-	if err := checkStaged(stage, paths); err != nil {
-		return fmt.Errorf("verify artifacts: %w", err)
+	tree, err := os.OpenRoot(stage)
+	if err != nil {
+		return fmt.Errorf("open staged artifacts: %w", err)
+	}
+	defer func() { _ = tree.Close() }()
+	sizes := make(map[string]int64, len(paths))
+	for _, path := range paths {
+		size, err := checkStaged(tree, path)
+		if err != nil {
+			return fmt.Errorf("verify artifacts: %w", err)
+		}
+		sizes[path] = size
 	}
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
@@ -54,27 +65,29 @@ func (s SSH) retrieve(ctx context.Context, root, source string, paths []string) 
 		if err := publish(local, filepath.Join(filepath.Base(stage), path), path); err != nil {
 			return fmt.Errorf("install artifact %q: %w", path, err)
 		}
+		run.Artifacts = append(run.Artifacts, build.Artifact{Path: path, Size: sizes[path]})
 	}
 	return nil
 }
 
-func checkStaged(stage string, paths []string) error {
-	tree, err := os.OpenRoot(stage)
-	if err != nil {
-		return err
+func checkStaged(tree *os.Root, path string) (int64, error) {
+	if err := workspace.CheckArtifact(tree, path, true); err != nil {
+		return 0, err
 	}
-	defer func() { _ = tree.Close() }()
-	for _, name := range paths {
-		if err := workspace.CheckArtifact(tree, name, true); err != nil {
-			return err
-		}
-	}
-	return fs.WalkDir(tree.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	var size int64
+	err := fs.WalkDir(tree.FS(), path, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if strings.EqualFold(entry.Name(), ".git") {
 			return fmt.Errorf("unexpected Git metadata at %q", name)
+		}
+		if entry.Type().IsRegular() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			size += info.Size()
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			// Frameworks in .app bundles commonly contain relative links.
@@ -85,6 +98,7 @@ func checkStaged(stage string, paths []string) error {
 		}
 		return nil
 	})
+	return size, err
 }
 
 // Rename new trees and individual files in place. Merge existing directories

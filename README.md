@@ -50,6 +50,10 @@ nova run --artifact dist -- npm run build
 
 # Run tests remotely and filter failures locally
 nova go test -json ./... | jq 'select(.Action == "fail")'
+
+# Find a build and inspect its timings and transfers
+nova history -b aegis
+nova history show 42
 ```
 
 Put Nova flags before the command. Use `nova run --` when a program's name

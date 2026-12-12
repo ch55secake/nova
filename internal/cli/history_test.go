@@ -1,0 +1,50 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestHistory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	config := filepath.Join(home, "config.toml")
+	dir := filepath.Join(home, "app", "subdir")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "app", "nova.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if _, err := run(config, "builders", "add", "mac", "--host", "aegis"); err != nil {
+		t.Fatal(err)
+	}
+	// Fail locally before attempting SSH. The original error stays intact.
+	out, err := run(config, "run", "--artifact", "../outside", "--", "make", "two words", "", "a\nb")
+	if out != "" || err == nil || !strings.Contains(err.Error(), "../outside") {
+		t.Fatalf("run: %q, %v", out, err)
+	}
+	if _, err := run(config, "builders", "remove", "mac"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(config, "history", "--project", "app", "-b", "mac")
+	if err != nil || !strings.Contains(out, `make "two words" "" "a\nb"`) || !strings.Contains(out, "failed") {
+		t.Fatalf("list: %q, %v", out, err)
+	}
+	for _, args := range [][]string{{"--project", "subdir"}, {"-b", "aegis"}} {
+		if out, err := run(config, append([]string{"history"}, args...)...); err != nil || out != "No builds found.\n" {
+			t.Fatalf("filter %v: %q, %v", args, out, err)
+		}
+	}
+	out, err = run(config, "history", "show", "1")
+	if err != nil || !strings.Contains(out, "Failure phase: preparing") || !strings.Contains(out, "Directory: subdir") ||
+		!strings.Contains(out, "Builder: mac") || strings.Contains(out, "Command exit:") {
+		t.Fatalf("show: %q, %v", out, err)
+	}
+	if _, err := run(config, "history", "show", "2"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("unknown build: %v", err)
+	}
+}

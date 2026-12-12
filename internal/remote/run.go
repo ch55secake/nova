@@ -6,28 +6,34 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
+var ErrInterrupted = errors.New("SSH session interrupted")
+
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
-func (s SSH) Run(ctx context.Context, argv []string, project *workspace.Project, outputs []string, maxJobs int, stdout io.Writer) (int, error) {
+func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, stdout io.Writer) (int, error) {
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
 	if err != nil {
 		return 0, err
 	}
-	req := worker.Request{Protocol: worker.Protocol, Argv: argv, Source: project.Source, MaxJobs: maxJobs, Artifacts: outputs}
-	return s.execute(ctx, d, req, project.Root, stdout)
+	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs}
+	return s.execute(ctx, d, req, run, stdout)
 }
 
-func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, root string, stdout io.Writer) (int, error) {
+func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, run *build.Run, stdout io.Writer) (int, error) {
+	run.Platform = d.Platform
+	run.Enter(build.Queued)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
@@ -57,22 +63,35 @@ func (s SSH) execute(ctx context.Context, d Deployment, req worker.Request, root
 	dec := json.NewDecoder(out)
 	enc := json.NewEncoder(in)
 	var code int
-	streamErr := s.sync(ctx, root, req, enc, dec)
+	streamErr := s.sync(ctx, run, req, enc, dec)
 	if streamErr == nil {
-		code, streamErr = receive(dec, stdout, s.Stderr)
+		run.Enter(build.Running)
+		code, streamErr = receive(dec, stdout, s.Stderr, run)
 	}
 	if streamErr == nil && code == 0 && len(req.Artifacts) > 0 {
-		streamErr = s.retrieve(ctx, root, req.Source.Path(), req.Artifacts)
+		run.Enter(build.Retrieving)
+		streamErr = s.retrieve(ctx, run, req.Source.Path(), req.Artifacts)
 		_ = in.Close()
 	}
 	if streamErr != nil {
 		cancel()
 	}
 	waitErr := cmd.Wait()
-	if waitErr != nil && (streamErr == nil || errors.Is(streamErr, io.EOF)) {
+	if streamErr != nil && !errors.Is(streamErr, io.EOF) && !errors.Is(streamErr, io.ErrUnexpectedEOF) {
+		return 0, streamErr
+	}
+	// A truncated stream can race our own cancellation of SSH. Prefer
+	// the missing worker result over that secondary cancellation.
+	if streamErr != nil && (waitErr == nil || errors.Is(waitErr, context.Canceled)) {
+		return 0, fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, streamErr)
+	}
+	if waitErr != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](waitErr); ok && (exit.ExitCode() == 255 || exit.ExitCode() == -1) {
+			return 0, fmt.Errorf("%w on %s: %w", ErrInterrupted, s.Host, waitErr)
+		}
 		return 0, fmt.Errorf("SSH session on %s: %w", s.Host, waitErr)
 	}
-	return code, streamErr
+	return code, nil
 }
 
 type lockedWriter struct {
@@ -86,7 +105,7 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-func receive(dec *json.Decoder, stdout, stderr io.Writer) (int, error) {
+func receive(dec *json.Decoder, stdout, stderr io.Writer, run *build.Run) (int, error) {
 	for {
 		var event worker.Event
 		if err := dec.Decode(&event); err != nil {
@@ -98,11 +117,14 @@ func receive(dec *json.Decoder, stdout, stderr io.Writer) (int, error) {
 			dst = stdout
 		case "stderr":
 			dst = stderr
-		case "artifact_error":
-			return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
-		case "exit":
+		case "exit", "artifact_error":
 			if event.Code < 0 || event.Code > 255 {
 				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
+			}
+			run.ExitCode, run.Execution = &event.Code, event.Execution
+			if event.Type == "artifact_error" {
+				run.Enter(build.Retrieving)
+				return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
 			}
 			return event.Code, nil
 		default:
