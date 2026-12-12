@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional version without the v prefix (e.g. 1.1.0)
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@92e4441efa5a11f9c3f704a5ce48cf752cde38de
+    with:
+      binary-name: nova
+      build-package: ./cmd/nova
+      cgo-enabled: '0'
+      ldflags: -s -w -X main.version={{.Version}}
+      version: ${{ inputs.version || '' }}
+      targets: >-
+        [{"goos":"darwin","goarch":"amd64"},{"goos":"darwin","goarch":"arm64"},
+         {"goos":"linux","goarch":"amd64"},{"goos":"linux","goarch":"arm64"}]

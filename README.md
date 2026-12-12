@@ -18,6 +18,15 @@ make build
 ./bin/nova --help
 ```
 
+## Releases
+
+Each push to `main` publishes a [GitHub release](https://github.com/ch55secake/nova/releases)
+with macOS and Linux archives for amd64 and arm64, plus `checksums.txt`.
+Versions start at `v1.0.0` and increment the patch number automatically.
+To choose a higher version, run the Release workflow manually on `main` and
+enter the version without `v`. Run `nova --version` to check the installed
+version. Local builds report `nova dev`.
+
 ## Contributing
 
 Open a focused pull request against `main` and use [Conventional Commits](https://www.conventionalcommits.org/).
