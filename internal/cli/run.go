@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 
 type runOptions struct {
 	json        bool
+	compact     bool
 	artifacts   []string
 	noArtifacts bool
 }
@@ -116,6 +117,17 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 		return nil
 	}
 	err := run.Enter(build.Preparing)
+	var logs *history.Logs
+	if err == nil && opts.compact {
+		if historyErr != nil {
+			err = fmt.Errorf("open history for --compact: %w", historyErr)
+		} else {
+			logs, err = history.CreateLogs(run.ID)
+			if err == nil {
+				streams = remote.Streams{Stdout: logs.Stdout, Stderr: logs.Stderr}
+			}
+		}
+	}
 	if err == nil {
 		err = execute(streams)
 	}
@@ -123,6 +135,14 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 	save()
 	if historyErr != nil {
 		cmd.PrintErrf("nova: record build history: %v\n", historyErr)
+	}
+	if logs != nil {
+		if logErr := compactResult(cmd, run, logs); logErr != nil {
+			if err == nil {
+				return logErr
+			}
+			cmd.PrintErrf("nova: %v\n", logErr)
+		}
 	}
 	if events != nil {
 		if writeErr := events.finish(cmd.Context(), run, err); err == nil {

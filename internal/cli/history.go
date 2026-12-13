@@ -63,6 +63,16 @@ func historyCommand(builder *string) *cobra.Command {
 	list.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
 	list.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "maximum number of builds to show")
 	list.AddCommand(&cobra.Command{
+		Use: "logs ID", Short: "Replay full stdout and stderr from a compact build", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id < 1 {
+				return fmt.Errorf("invalid build ID %q; run nova history", args[0])
+			}
+			return history.Replay(id, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	})
+	list.AddCommand(&cobra.Command{
 		Use: "show ID", Short: "Show a build's timings, transfers and result", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(args[0], 10, 64)
