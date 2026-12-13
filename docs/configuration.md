@@ -274,3 +274,45 @@ timings. History stores samples by build ID. A median increase of at least 10%
 against the preceding matching session is flagged only when both sessions have
 at least three rounds (`--count`). Matching requires the same checkout, directory,
 command, builder, platform, toolchain probe and result, edit path and target variable.
+
+## Experimental file cache
+
+```sh
+nova run --artifact-cache 'go version' --artifact bin/tool -- go build -o bin/tool ./cmd/tool
+```
+
+Use only for deterministic commands with one regular output outside the source
+inventory. A hit skips the command entirely, including side effects and output
+streams. The shell probe must identify the actual toolchain and any external
+inputs such as build environment settings. The builder hashes synced files,
+modes, symlink text, Git revision and staged state, platform, probe and output,
+working directory, sccache setting, arguments and artifact path. It doesn't
+follow links to external inputs or fingerprint unsynced state.
+
+Successful outputs are copied into `~/.nova/artifacts-v1` (private to the SSH
+user, shared across replicas). Nova verifies SHA-256 over permissions and bytes
+before restoring a copy. Missing or corrupt blobs trigger a build. There is no
+automatic eviction; remove that directory on the idle builder to reclaim space.
+
+## Incremental transfer experiment
+
+```sh
+nova go test ./internal/remote -run '^$' -bench '^BenchmarkIncremental$' -benchtime=5x -count=3
+```
+
+One byte changes in a 32 MiB deterministic file. Both paths use Nova's rsync
+options over a local SSH stand-in. The alternative retains a 64 KiB block
+inventory, hashes all blocks, rsyncs changed blocks and reassembles the file.
+Timing includes chunking and reconstruction, excludes seeding and final equality
+checks. Literal bytes exclude protocol overhead. On Aegis (M4, openrsync),
+median of three five-edit averages:
+
+| Method | Literal bytes/edit | Time/edit |
+| --- | ---: | ---: |
+| Normal rsync | 5,800 | 230.4 ms |
+| Fixed blocks + rsync | 700 | 62.6 ms |
+
+The second delta is smaller because rsync also matches data inside a changed
+block. These are loopback measurements with an intact warm receiver, not WAN
+estimates. Nova still uses normal rsync: persistent block storage, recovering
+from missing chunks and insertions that shift block boundaries need more study.
