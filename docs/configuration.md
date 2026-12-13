@@ -133,6 +133,29 @@ removes previously synced files that disappear locally and keeps remote-only
 files such as compiler caches. A new copy starts cold: run dependent steps
 in a single command if they need to share generated files.
 
+## Sharing Rust dependencies
+
+Install `sccache` on the builder's SSH path (`nova doctor` checks for it).
+Try `nova --sccache cargo build`, or enable it for commands including Make
+and Nix builds in `nova.toml`:
+
+```toml
+[cache]
+sccache = true
+```
+
+Use `nova --sccache=false cargo build` to bypass the project setting.
+Missing `sccache` and existing `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`
+environment settings leave the command environment alone. The wrapper
+environment takes precedence over Cargo configuration files.
+
+Each replica keeps its own `target/`. Cacheable Rust compilations use
+the builder user's `~/.nova/sccache` and `~/.nova/sccache.sock` by default.
+Existing sccache server and directory settings take precedence. Inspect hits
+with `nova -b aegis --sccache sccache --show-stats`. Cache keys and eviction
+are managed by sccache; incremental workspace crates still use Cargo's local
+outputs. Two cold builds can both miss before either stores a result.
+
 ## Build artifacts
 
 Add a rule to `nova.toml` to copy specific outputs back to the same paths

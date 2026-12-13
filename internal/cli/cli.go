@@ -222,6 +222,7 @@ func New(version string) *cobra.Command {
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")
 		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
+		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
 		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
 		cmd.Flags().BoolVar(&opts.noArtifacts, "no-artifacts", false, "skip artifact retrieval")
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")

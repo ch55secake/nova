@@ -106,6 +106,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, root string, req Request) error {
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
 	cmd.Dir = filepath.Join(root, req.Source.Dir)
+	if req.Source.Sccache {
+		configureSccache(cmd)
+	}
 	if err := os.MkdirAll(cmd.Dir, 0o700); err != nil {
 		return fmt.Errorf("create working directory: %w", err)
 	}
