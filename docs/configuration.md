@@ -71,6 +71,33 @@ If the primary cannot be reached or lacks a declared capability, an unpinned
 command without artifact retrieval can use its configured direct fallback.
 Nova never retries a workload after dispatch.
 
+### Temporary builders
+
+For one-off infrastructure, define a provider in the user's `policy.toml`:
+
+```toml
+[providers.sandbox]
+create = ["/opt/build-tools/lease", "create", "--image", "dev"]
+destroy = ["/opt/build-tools/lease", "destroy"]
+```
+
+```sh
+nova run --provision sandbox -- go test ./...
+```
+
+Both commands run locally from the user's home directory as exact argument
+arrays with the same unique `nova-…` lease ID appended. `create` must wait
+until SSH, Git, rsync and the toolchain are ready, then print one SSH alias
+on stdout. Send progress to stderr. Nova applies the normal host exclusions,
+project requirements and artifact rules. No persistent registration is needed.
+
+`destroy` must be idempotent: Nova calls it after retrieval, on cancellation
+and even after failed creation. Creation has a ten-minute timeout and cleanup
+has an independent two-minute timeout. Use a provider-side expiry to reclaim
+leases after a client crash. Cleanup errors include the lease ID and preserve
+an earlier workload failure. Only `--provision` starts a lease; project files,
+queue pressure and connection failures cannot trigger provisioning.
+
 ## Parallel builds
 
 Run multiple `nova` commands from separate terminals or agents, even in

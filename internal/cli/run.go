@@ -39,6 +39,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	lease       *lease
 	platform    string
 	tools       []string
 	cacheProbe  string
@@ -105,22 +106,28 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		if err != nil {
 			return err
 		}
-		connect := func(b config.Builder) remote.SSH {
-			return remote.SSH{Host: b.Host, Routes: b.Routes, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+		execute := func(builder config.Builder) error {
+			connect := func(b config.Builder) remote.SSH {
+				return remote.SSH{Host: b.Host, Routes: b.Routes, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+			}
+			client := connect(builder)
+			var fallback *remote.Fallback
+			if builder.Fallback != "" && len(outputs) == 0 {
+				fallback = &remote.Fallback{Name: builder.Fallback, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
+			}
+			code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
+			if err != nil {
+				return err
+			}
+			if code != 0 {
+				return ExitCode(code)
+			}
+			return nil
 		}
-		client := connect(builder)
-		var fallback *remote.Fallback
-		if builder.Fallback != "" && len(outputs) == 0 {
-			fallback = &remote.Fallback{Name: builder.Fallback, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
+		if opts.lease != nil {
+			return opts.lease.run(cmd.Context(), cmd.ErrOrStderr(), execute)
 		}
-		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return ExitCode(code)
-		}
-		return nil
+		return execute(builder)
 	})
 }
 
