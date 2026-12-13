@@ -334,3 +334,23 @@ Output can interleave. Each started shard gets its own history entry; artifacts
 are disabled. A failure doesn't stop other shards. The stderr summary includes
 all shards in input order, even queued cancellations. The first failure in that
 order sets the exit status; interruption returns 130.
+
+## Find a regression
+
+```sh
+nova bisect --good v1.0.8 --bad HEAD -- go test -count=1 ./internal/worker
+```
+
+Use a test with a single transition from passing to failing along the first-parent
+chain. Nova verifies both endpoints, then binary-searches the range. It repeats
+the same argument vector in the same relative directory at least twice per
+revision (`--attempts`). The first reservation selects the builder for the
+entire search. Every attempt uses a fresh detached local worktree and disposable
+remote workspace. Current edits and generated outputs are excluded. Toolchain
+and user-level caches still belong to the builder; pin dependencies in the test.
+
+Exit 0 means good. The expected failure defaults to 1; use `--bad-exit 101` for
+Cargo, or wrap the command to distinguish the target failure from other errors.
+Mixed results, unexpected statuses, infrastructure errors and mismatched
+endpoints stop the search as inconclusive. The report on stderr includes the
+resolved revisions, command, build IDs and outcomes. A completed search exits 0.

@@ -18,6 +18,7 @@ import (
 // Manifest is the source inventory for one invocation. Only the opaque ID,
 // never the client's absolute paths, is used to name remote directories.
 type Manifest struct {
+	Disposable bool     `json:"disposable,omitempty"`
 	CacheProbe string   `json:"cache_probe,omitempty"`
 	ID         string   `json:"id"`
 	Dir        string   `json:"dir"`
@@ -30,6 +31,9 @@ type Manifest struct {
 }
 
 func (m Manifest) Path() string {
+	if m.Disposable {
+		return ".nova/disposable/" + m.ID + "/src"
+	}
 	return ".nova/workspaces/" + m.ID + "/src"
 }
 

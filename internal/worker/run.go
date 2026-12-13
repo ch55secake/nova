@@ -82,6 +82,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	req.Source = req.Source.Replica(r.replica)
 	root := filepath.Join(home, req.Source.Path())
+	if req.Source.Disposable {
+		// Only the selected worker owns this per-attempt source directory.
+		defer func() { _ = os.RemoveAll(filepath.Dir(root)) }()
+	}
 	ready, err := prepare(ctx, root, req.Source)
 	if err != nil {
 		return fmt.Errorf("prepare workspace: %w", err)

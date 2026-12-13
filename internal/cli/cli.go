@@ -220,7 +220,7 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
-	root.AddCommand(shardCommand(resolve, &c))
+	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c))
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), benchCommand(resolve, &c))
 	for _, cmd := range []*cobra.Command{root, run} {
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
