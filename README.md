@@ -60,6 +60,10 @@ nova go test -json ./... | jq 'select(.Action == "fail")'
 nova history -b aegis
 nova history show 42
 
+# Compare successful build timings by builder
+nova stats
+nova stats --project caelum -- make cli
+
 # Stream build events to an editor or agent
 nova run --json -- make build
 ```

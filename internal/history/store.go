@@ -151,6 +151,7 @@ func (s *Store) Save(r *build.Run) error {
 type Filter struct {
 	Project string
 	Builder string
+	Argv    []string
 	Limit   int
 }
 
@@ -164,6 +165,14 @@ func (s *Store) List(filter Filter) ([]build.Run, error) {
 	if filter.Builder != "" {
 		query += ` AND builder = ?`
 		args = append(args, filter.Builder)
+	}
+	if len(filter.Argv) > 0 {
+		argv, err := json.Marshal(filter.Argv)
+		if err != nil {
+			return nil, err
+		}
+		query += ` AND argv = ?`
+		args = append(args, string(argv))
 	}
 	rows, err := s.db.Query(query+` ORDER BY id DESC LIMIT ?`, append(args, filter.Limit)...)
 	if err != nil {

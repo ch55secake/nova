@@ -92,7 +92,10 @@ func (d display) table(header []string, rows [][]string) error {
 				line.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(cell)+2))
 			}
 		}
-		text := ansi.Truncate(line.String(), d.width, "…")
+		text := line.String()
+		if d.width > 0 {
+			text = ansi.Truncate(text, d.width, "…")
+		}
 		if i == 0 {
 			text = d.heading(text)
 		}
