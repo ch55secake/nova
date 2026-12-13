@@ -68,6 +68,10 @@ Put Nova flags before the command. Use `nova run --` when a program's name
 clashes with a Nova command. Nova preserves the exit status and keeps stdout
 and stderr separate. Press **Ctrl+C** to stop the remote process group.
 
+In a terminal, `nova history` fits the available width. Use `nova history show ID`
+for the full command. Set `NO_COLOR=1` to disable color. Redirected output stays
+plain and unabridged.
+
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
 [Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
