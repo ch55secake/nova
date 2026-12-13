@@ -21,7 +21,7 @@ for tool in git rsync; do
   version=$("$tool" --version)
   printf '%s\n' "$version" | head -n 1
 done
-for tool in go cargo; do
+for tool in go cargo sccache; do
   command -v "$tool" || echo "$tool not found (optional)"
 done
 `
