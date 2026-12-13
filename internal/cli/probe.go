@@ -31,6 +31,9 @@ func probe(cmd *cobra.Command, host string) error {
 	defer cancel()
 	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
 	ssh := client.Command(ctx, diagnostics)
+	if d := output(cmd); d.width > 0 {
+		cmd.Println(d.heading("Checking " + host))
+	}
 	ssh.Stdout = cmd.OutOrStdout()
 	if err := ssh.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -53,7 +56,8 @@ func deploy(cmd *cobra.Command, builder config.Builder) error {
 	if d.Reused {
 		action = "Reused"
 	}
-	cmd.Printf("%s %s worker %s on %s\n", action, d.Platform, d.Digest[:12], builder.Host)
+	out := output(cmd)
+	cmd.Printf("%s %s worker %s on %s\n", out.heading(action), d.Platform, d.Digest[:12], builder.Host)
 	limit, mode := builder.JobLimit(), "fixed"
 	if limit == 0 {
 		limit, mode = d.Capacity.Jobs(), "auto"
@@ -61,6 +65,6 @@ func deploy(cmd *cobra.Command, builder config.Builder) error {
 			mode += ", memory pressure"
 		}
 	}
-	cmd.Printf("Max jobs: %d (%s, %d CPUs, %.1f GiB RAM)\n", limit, mode, d.Capacity.CPUs, float64(d.Capacity.Memory)/(1<<30))
+	out.field("Max jobs", fmt.Sprintf("%d (%s, %d CPUs, %.1f GiB RAM)", limit, mode, d.Capacity.CPUs, float64(d.Capacity.Memory)/(1<<30)))
 	return nil
 }
