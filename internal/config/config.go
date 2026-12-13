@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -20,13 +21,15 @@ type Config struct {
 // Policy is managed separately from mutable registrations. Never load it
 // from the project or a directory selected by --config.
 type Policy struct {
-	Excluded []string `toml:"excluded_hosts"`
+	Excluded []string            `toml:"excluded_hosts"`
+	Routes   map[string][]string `toml:"routes"`
 }
 
 type Builder struct {
-	Host     string `toml:"host"`
-	MaxJobs  *int   `toml:"max_jobs,omitempty"`
-	Fallback string `toml:"fallback,omitempty"`
+	Routes   []string `toml:"-"`
+	Host     string   `toml:"host"`
+	MaxJobs  *int     `toml:"max_jobs,omitempty"`
+	Fallback string   `toml:"fallback,omitempty"`
 }
 
 // An omitted limit asks the builder to size itself at admission time.
@@ -53,6 +56,18 @@ func (p Policy) CheckHost(value string) error {
 }
 
 func (c Config) validate() error {
+	for host, routes := range c.Policy.Routes {
+		seen := map[string]bool{}
+		for _, endpoint := range append([]string{host}, routes...) {
+			if err := c.Policy.CheckHost(endpoint); err != nil {
+				return err
+			}
+			if seen[endpoint] {
+				return fmt.Errorf("duplicate SSH route %q for %s", endpoint, host)
+			}
+			seen[endpoint] = true
+		}
+	}
 	if _, ok := c.Builders[c.Default]; !ok && c.Default != "" {
 		return fmt.Errorf("unknown default builder %q", c.Default)
 	}
@@ -70,8 +85,10 @@ func (c Config) validate() error {
 			if !ok {
 				return fmt.Errorf("builder %q: unknown fallback %q; register it first or clear it with --fallback=''", name, b.Fallback)
 			}
-			if b.Host == other.Host {
-				return fmt.Errorf("builder %q: fallback must use a different SSH host", name)
+			for _, endpoint := range append([]string{b.Host}, c.Policy.Routes[b.Host]...) {
+				if endpoint == other.Host || slices.Contains(c.Policy.Routes[other.Host], endpoint) {
+					return fmt.Errorf("builder %q: fallback must use a different SSH host", name)
+				}
 			}
 		}
 	}
@@ -90,6 +107,10 @@ func Load(path string) (Config, error) {
 	}
 	if err := decode(path, &c); err != nil {
 		return c, err
+	}
+	for name, b := range c.Builders {
+		b.Routes = c.Policy.Routes[b.Host]
+		c.Builders[name] = b
 	}
 	return c, c.validate()
 }

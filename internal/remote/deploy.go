@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/ch55secake/nova/internal/worker"
@@ -24,19 +25,43 @@ type Deployment struct {
 	Capacity worker.Capacity
 }
 
-func (s SSH) Deploy(ctx context.Context) (Deployment, error) {
-	out, err := s.Command(ctx, "uname -sm").Output()
+var toolName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$`)
+
+func (s SSH) checkRequirements(ctx context.Context, platform string) error {
+	if need := s.Requirements.Platform; need != "" && need != platform {
+		return fmt.Errorf("%w: %s has platform %s, need %s", errUnavailable, s.Host, platform, need)
+	}
+	var checks []string
+	for _, tool := range s.Requirements.Tools {
+		if !toolName.MatchString(tool) {
+			return fmt.Errorf("expected a PATH executable, got %q", tool)
+		}
+		checks = append(checks, "command -v "+tool+" >/dev/null")
+	}
+	if len(checks) > 0 {
+		if err := s.Command(ctx, strings.Join(checks, " && ")).Run(); err != nil {
+			return fmt.Errorf("%w: check executables %v on %s: %w", errUnavailable, s.Requirements.Tools, s.Host, err)
+		}
+	}
+	return nil
+}
+
+func (s *SSH) Deploy(ctx context.Context) (Deployment, error) {
+	system, err := s.Detect(ctx)
 	if err != nil {
-		return Deployment{}, fmt.Errorf("detect platform on %s: %w", s.Host, err)
+		return Deployment{}, err
 	}
 	var platform string
-	switch strings.TrimSpace(string(out)) {
+	switch system {
 	case "Darwin arm64":
 		platform = "darwin/arm64"
 	case "Linux x86_64":
 		platform = "linux/amd64"
 	default:
-		return Deployment{}, fmt.Errorf("unsupported builder platform %q", strings.TrimSpace(string(out)))
+		return Deployment{}, fmt.Errorf("%w: unsupported builder platform %q", errUnavailable, system)
+	}
+	if err := s.checkRequirements(ctx, platform); err != nil {
+		return Deployment{}, err
 	}
 	data, err := assets.ReadFile("assets/nova-worker-" + strings.ReplaceAll(platform, "/", "-"))
 	if err != nil {

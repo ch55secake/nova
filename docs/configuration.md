@@ -37,6 +37,40 @@ that builder name or SSH alias, including `private.example.org`. Matching is
 case-insensitive by full name or first DNS label, before SSH alias resolution.
 The default exclusion list is empty. Builder edits never rewrite policy.
 
+### Multiple routes to one builder
+
+In `policy.toml` list alternate SSH aliases by primary **SSH host**, not display
+name. All routes for a host must reach the same machine and account:
+
+```toml
+[routes]
+mac-builder = ["mac-vpn", "mac-via-jump"]
+```
+
+Nova gives the first route a 250 ms head start, adding another platform probe
+after each failure or 250 ms wait. Only the winning route receives the worker,
+Git and rsync transfers and command. A pin or artifact rule pins the machine,
+not the network path. Configure authentication and host verification in OpenSSH.
+`nova builders show NAME` lists alternate routes; `nova builders deploy NAME`
+shows which SSH host responded. No VPN software is required by Nova.
+
+### Workload requirements
+
+Use `nova run --requires cmake --requires ninja -- make build` or specify
+requirements for every command in the project's `nova.toml`:
+
+```toml
+[requirements]
+platform = "linux/amd64"
+tools = ["cmake", "ninja"]
+```
+
+`--platform` must agree with a declared platform. Extra tools are additive.
+Tool names refer to the SSH session's PATH, before entering any build shell.
+If the primary cannot be reached or lacks a declared capability, an unpinned
+command without artifact retrieval can use its configured direct fallback.
+Nova never retries a workload after dispatch.
+
 ## Parallel builds
 
 Run multiple `nova` commands from separate terminals or agents, even in

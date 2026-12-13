@@ -39,6 +39,8 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	platform    string
+	tools       []string
 	cacheProbe  string
 	snapshot    *workspace.Project
 	result      *build.Run
@@ -99,10 +101,17 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			}
 			project.Source.CacheProbe = opts.cacheProbe
 		}
-		client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
+		requirements, err := project.Requirements.With(opts.platform, opts.tools)
+		if err != nil {
+			return err
+		}
+		connect := func(b config.Builder) remote.SSH {
+			return remote.SSH{Host: b.Host, Routes: b.Routes, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+		}
+		client := connect(builder)
 		var fallback *remote.Fallback
 		if builder.Fallback != "" && len(outputs) == 0 {
-			fallback = &remote.Fallback{Name: builder.Fallback, Host: alternate.Host, MaxJobs: alternate.JobLimit()}
+			fallback = &remote.Fallback{Name: builder.Fallback, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
 		}
 		code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
 		if err != nil {

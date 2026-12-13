@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -46,14 +47,31 @@ func (m Manifest) Replica(index int) Manifest {
 	return m
 }
 
+type Requirements struct {
+	Platform string
+	Tools    []string
+}
+
+func (r Requirements) With(platform string, tools []string) (Requirements, error) {
+	if platform != "" {
+		if r.Platform != "" && r.Platform != platform {
+			return r, fmt.Errorf("requested platform %s conflicts with project requirement %s", platform, r.Platform)
+		}
+		r.Platform = platform
+	}
+	r.Tools = append(slices.Clone(r.Tools), tools...)
+	return r, nil
+}
+
 type Project struct {
-	Root      string   `toml:"-"`
-	Source    Manifest `toml:"-"`
-	Branch    string   `toml:"-"`
-	Dirty     bool     `toml:"-"`
-	Sync      struct{ Exclude []string }
-	Cache     struct{ Sccache bool }
-	Artifacts []struct {
+	Requirements Requirements
+	Root         string   `toml:"-"`
+	Source       Manifest `toml:"-"`
+	Branch       string   `toml:"-"`
+	Dirty        bool     `toml:"-"`
+	Sync         struct{ Exclude []string }
+	Cache        struct{ Sccache bool }
+	Artifacts    []struct {
 		Command []string
 		Paths   []string
 	}

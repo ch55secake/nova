@@ -130,6 +130,9 @@ func New(version string) *cobra.Command {
 			d := output(cmd)
 			d.field("Name", d.heading(name))
 			d.field("Host", b.Host)
+			if len(b.Routes) > 0 {
+				d.field("Alternate routes", b.Routes)
+			}
 			d.field("Max jobs", jobSetting(b))
 			d.field("Default", name == c.Default)
 			if b.Fallback != "" {
@@ -137,7 +140,7 @@ func New(version string) *cobra.Command {
 			}
 			return nil
 		case "test":
-			return probe(cmd, b.Host)
+			return probe(cmd, b)
 		case "deploy":
 			return deploy(cmd, b)
 		case "set":
@@ -194,7 +197,7 @@ func New(version string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return probe(cmd, b.Host)
+			return probe(cmd, b)
 		},
 	}
 	root.RunE = func(cmd *cobra.Command, args []string) error {
@@ -223,6 +226,8 @@ func New(version string) *cobra.Command {
 	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c))
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), benchCommand(resolve, &c))
 	for _, cmd := range []*cobra.Command{root, run} {
+		cmd.Flags().StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
+		cmd.Flags().StringArrayVar(&opts.tools, "requires", nil, "required builder PATH tool (repeatable)")
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")
 		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")

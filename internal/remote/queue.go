@@ -12,14 +12,15 @@ import (
 
 type Fallback struct {
 	Name    string
-	Host    string
+	Client  SSH
 	MaxJobs int
 }
 
-var errUnavailable = errors.New("command unavailable on fallback builder")
+var errUnavailable = errors.New("builder unavailable")
 
 func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request) (*session, error) {
-	client := SSH{Host: f.Host, Stderr: stderr}
+	client := f.Client
+	client.Stderr = stderr
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := client.Deploy(deployCtx)
 	cancel()
@@ -38,7 +39,7 @@ func (s *session) readOffer() error {
 	case worker.Reserved, worker.Busy:
 		return nil
 	case worker.Unavailable:
-		return errUnavailable
+		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
 	default:
 		return fmt.Errorf("unexpected reservation response from %s: %q", s.Host, s.offer)
 	}
