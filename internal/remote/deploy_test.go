@@ -12,7 +12,7 @@ import (
 )
 
 // Exercise the real installation scripts with a local shell and isolated HOME.
-func localSSH(t *testing.T) SSH {
+func localSSH(t testing.TB) SSH {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", filepath.Join(dir, "builder home"))

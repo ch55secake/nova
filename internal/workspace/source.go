@@ -18,14 +18,15 @@ import (
 // Manifest is the source inventory for one invocation. Only the opaque ID,
 // never the client's absolute paths, is used to name remote directories.
 type Manifest struct {
-	ID      string   `json:"id"`
-	Dir     string   `json:"dir"`
-	Git     bool     `json:"git"`
-	Head    string   `json:"head,omitempty"`
-	Sccache bool     `json:"sccache,omitempty"`
-	Files   []string `json:"-"` // sent only after choosing a builder
-	Index   *string  `json:"-"` // nil uses HEAD; empty means an empty index
-	Blobs   []string `json:"-"` // staged objects absent from the HEAD transfer
+	CacheProbe string   `json:"cache_probe,omitempty"`
+	ID         string   `json:"id"`
+	Dir        string   `json:"dir"`
+	Git        bool     `json:"git"`
+	Head       string   `json:"head,omitempty"`
+	Sccache    bool     `json:"sccache,omitempty"`
+	Files      []string `json:"-"` // sent only after choosing a builder
+	Index      *string  `json:"-"` // nil uses HEAD; empty means an empty index
+	Blobs      []string `json:"-"` // staged objects absent from the HEAD transfer
 }
 
 func (m Manifest) Path() string {

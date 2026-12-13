@@ -39,6 +39,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	cacheProbe  string
 	result      *build.Run
 	json        bool
 	compact     bool
@@ -84,6 +85,12 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)
 		if err != nil {
 			return err
+		}
+		if opts.cacheProbe != "" {
+			if len(outputs) != 1 {
+				return fmt.Errorf("--artifact-cache requires exactly one file artifact")
+			}
+			project.Source.CacheProbe = opts.cacheProbe
 		}
 		client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
 		var fallback *remote.Fallback
