@@ -171,12 +171,26 @@ output paths to keep both results.
 nova history                            # 20 most recent builds, newest first
 nova history --project nova -b aegis -n 5
 nova history show 42                    # use an ID from the list
+nova stats                              # latest 100 matching builds
+nova stats --project caelum -b aegis -- make cli
 ```
 
 `--project` matches the project root's directory name. `--builder` matches
 the registered name, even if you've since removed the builder. Use `show`
 to see the full worktree path, relative working directory, Git revision and
 dirty state, builder platform, command, result and retrieved artifacts.
+
+`nova stats` matches the exact argument list after `--`, if supplied. Filters
+apply before `-n` limits the results across all builders. Each builder's
+summary counts all statuses. Only successful builds contribute to the median
+and nearest-rank 95th percentile (P95); retrieval includes only runs that
+retrieved artifacts. With fewer than 20 samples, P95 is the maximum.
+
+For six or more successes with the same worktree, directory, command, platform
+and artifact paths, Nova compares median total time in the older and newer
+halves, skipping the middle build for odd counts. This describes observed
+times, including queueing. History doesn't distinguish cold and warm caches
+or record toolchain versions.
 
 Queue time measures the wait for the workspace and builder slot, including
 connecting to a fallback if it wins. Execution time measures the command

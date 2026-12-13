@@ -217,7 +217,7 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
-	root.AddCommand(builders, doctor, run, historyCommand(&selected))
+	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected))
 	for _, cmd := range []*cobra.Command{root, run} {
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")

@@ -14,23 +14,31 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func recentBuilds(filter history.Filter) ([]build.Run, error) {
+	if filter.Limit < 1 {
+		return nil, fmt.Errorf("--limit must be positive")
+	}
+	store, err := history.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open build history: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+	runs, err := store.List(filter)
+	if err != nil {
+		return nil, fmt.Errorf("list builds: %w", err)
+	}
+	return runs, nil
+}
+
 func historyCommand(builder *string) *cobra.Command {
 	var filter history.Filter
 	list := &cobra.Command{
 		Use: "history", Short: "List recent local builds", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if filter.Limit < 1 {
-				return fmt.Errorf("--limit must be positive")
-			}
-			store, err := history.Open()
-			if err != nil {
-				return fmt.Errorf("open build history: %w", err)
-			}
-			defer func() { _ = store.Close() }()
 			filter.Builder = *builder
-			runs, err := store.List(filter)
+			runs, err := recentBuilds(filter)
 			if err != nil {
-				return fmt.Errorf("list builds: %w", err)
+				return err
 			}
 			if len(runs) == 0 {
 				cmd.Println("No builds found.")
