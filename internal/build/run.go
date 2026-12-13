@@ -25,6 +25,7 @@ type Artifact struct {
 }
 
 type Run struct {
+	Bench      *Benchmark
 	ID         int64
 	Started    time.Time
 	Project    string
@@ -54,6 +55,13 @@ type Run struct {
 
 	OnPhase func(*Run) error
 	phaseAt time.Time
+}
+
+type Benchmark struct {
+	Count                  int
+	Edit, Probe, TargetEnv string
+	Toolchain              string
+	Samples                [3][]time.Duration
 }
 
 func (r *Run) Enter(phase string) error {

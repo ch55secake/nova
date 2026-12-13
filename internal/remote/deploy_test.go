@@ -2,10 +2,13 @@ package remote
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ch55secake/nova/internal/worker"
 )
 
 // Exercise the real installation scripts with a local shell and isolated HOME.
@@ -34,9 +37,9 @@ exec /bin/sh -c "$*"
 	return SSH{Host: "test", Stderr: &bytes.Buffer{}}
 }
 
-const greeting = `#!/bin/sh
-echo '{"protocol":7,"platform":"linux/amd64"}'
-`
+var greeting = fmt.Sprintf(`#!/bin/sh
+echo '{"protocol":%d,"platform":"linux/amd64"}'
+`, worker.Protocol)
 
 func TestWorkerLifecycle(t *testing.T) {
 	client := localSSH(t)
@@ -76,7 +79,7 @@ func TestTruncatedUpload(t *testing.T) {
 
 func TestRejectIncompatibleWorker(t *testing.T) {
 	client := localSSH(t)
-	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":7`, `"protocol":6`, 1)} {
+	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":`, `"protocol":-`, 1)} {
 		platform := "linux/amd64"
 		if script == greeting {
 			platform = "darwin/arm64"

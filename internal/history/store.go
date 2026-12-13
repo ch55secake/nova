@@ -66,6 +66,10 @@ func Open() (*Store, error) {
 const schema = `
 	PRAGMA journal_mode=WAL;
 	PRAGMA synchronous=NORMAL;
+	CREATE TABLE IF NOT EXISTS benchmarks (
+		id INTEGER PRIMARY KEY, workload TEXT NOT NULL, samples TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS by_workload ON benchmarks(workload,id);
 	CREATE TABLE IF NOT EXISTS builds (
 		id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, pid INTEGER,
 		project TEXT, root TEXT, dir TEXT, workspace TEXT, builder TEXT, platform TEXT,
@@ -81,6 +85,29 @@ const schema = `
 `
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) RecordBenchmark(r *build.Run) ([3][]time.Duration, error) {
+	b := r.Bench
+	key, err := json.Marshal([]any{r.Root, r.Dir, r.Builder, r.Platform, r.Argv, b.Edit, b.Probe, b.Toolchain, b.TargetEnv})
+	var prev [3][]time.Duration
+	if err != nil {
+		return prev, err
+	}
+	var raw string
+	err = s.db.QueryRow("SELECT samples FROM benchmarks WHERE workload=? ORDER BY id DESC LIMIT 1", string(key)).Scan(&raw)
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &prev)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return prev, err
+	}
+	data, err := json.Marshal(b.Samples)
+	if err != nil {
+		return prev, err
+	}
+	_, err = s.db.Exec("INSERT INTO benchmarks VALUES(?,?,?)", r.ID, string(key), string(data))
+	return prev, err
+}
 
 // A hard-killed CLI cannot commit its final result. Check only active
 // writers, and never overwrite a run that finished during the check.
@@ -125,7 +152,11 @@ func (s *Store) Save(r *build.Run) error {
 	case build.Preparing, build.Queued, build.Syncing, build.Running, build.Retrieving:
 		pid = os.Getpid()
 	}
-	argv, err := json.Marshal(r.Argv)
+	command := r.Argv
+	if r.Bench != nil {
+		command = append([]string{"nova", "bench", "--"}, command...)
+	}
+	argv, err := json.Marshal(command)
 	if err != nil {
 		return err
 	}
