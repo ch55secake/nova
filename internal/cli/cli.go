@@ -43,6 +43,7 @@ func New(version string) *cobra.Command {
 	root.PersistentFlags().StringVarP(&selected, "builder", "b", "", "builder name (pin commands to this builder)")
 	root.Flags().SetInterspersed(false)
 	var c config.Config
+	var provider string
 	var opts runOptions
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if path == "" {
@@ -210,6 +211,13 @@ func New(version string) *cobra.Command {
 			}
 			return cmd.Help()
 		}
+		if cmd.Flags().Changed("provision") {
+			if _, ok := c.Policy.Providers[provider]; !ok {
+				return opts.reject(cmd, fmt.Errorf("unknown provider %q; configure it in policy.toml", provider))
+			}
+			opts.lease = &lease{policy: c.Policy, provider: provider}
+			return opts.runCommand(cmd, "ephemeral:"+provider, config.Builder{}, config.Builder{}, args)
+		}
 		name, b, err := resolve()
 		if err != nil {
 			return opts.reject(cmd, err)
@@ -229,7 +237,8 @@ func New(version string) *cobra.Command {
 		cmd.Flags().StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
 		cmd.Flags().StringArrayVar(&opts.tools, "requires", nil, "required builder PATH tool (repeatable)")
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
-		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")
+		cmd.Flags().StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
+		cmd.MarkFlagsMutuallyExclusive("builder", "prefer", "provision")
 		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")
 		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")

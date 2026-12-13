@@ -21,8 +21,14 @@ type Config struct {
 // Policy is managed separately from mutable registrations. Never load it
 // from the project or a directory selected by --config.
 type Policy struct {
-	Excluded []string            `toml:"excluded_hosts"`
-	Routes   map[string][]string `toml:"routes"`
+	Providers map[string]Provider `toml:"providers"`
+	Excluded  []string            `toml:"excluded_hosts"`
+	Routes    map[string][]string `toml:"routes"`
+}
+
+type Provider struct {
+	Create  []string `toml:"create"`
+	Destroy []string `toml:"destroy"`
 }
 
 type Builder struct {
@@ -56,6 +62,11 @@ func (p Policy) CheckHost(value string) error {
 }
 
 func (c Config) validate() error {
+	for name, provider := range c.Policy.Providers {
+		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
+			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
+		}
+	}
 	for host, routes := range c.Policy.Routes {
 		seen := map[string]bool{}
 		for _, endpoint := range append([]string{host}, routes...) {
