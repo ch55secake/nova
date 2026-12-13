@@ -39,6 +39,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	result      *build.Run
 	json        bool
 	compact     bool
 	artifacts   []string
@@ -57,6 +58,10 @@ func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 
 func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alternate config.Builder, argv []string) error {
 	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv}
+	if opts.result != nil {
+		run.Bench = opts.result.Bench
+		defer func() { *opts.result = *run }()
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return opts.reject(cmd, err)
@@ -71,6 +76,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		run.Workspace = project.Source.ID
 		if cmd.Flags().Changed("sccache") {
 			project.Source.Sccache, _ = cmd.Flags().GetBool("sccache")
+		}
+		if run.Bench != nil {
+			project.Source.Sccache = false
 		}
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
 		outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)

@@ -3,10 +3,11 @@ package worker
 import (
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 7
+const Protocol = 8
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -15,6 +16,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Bench     *build.Benchmark   `json:"bench,omitempty"`
 	Protocol  int                `json:"protocol"`
 	Argv      []string           `json:"argv"`
 	Source    workspace.Manifest `json:"source"`
@@ -55,8 +57,9 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
-	Type      string        `json:"type"`
-	Data      []byte        `json:"data,omitempty"`
-	Code      int           `json:"code,omitempty"`
-	Execution time.Duration `json:"execution_ns,omitempty"`
+	Bench     *build.Benchmark `json:"bench,omitempty"`
+	Type      string           `json:"type"`
+	Data      []byte           `json:"data,omitempty"`
+	Code      int              `json:"code,omitempty"`
+	Execution time.Duration    `json:"execution_ns,omitempty"`
 }

@@ -35,6 +35,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 		return 0, err
 	}
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs}
+	req.Bench = run.Bench
 	return s.schedule(ctx, d, req, run, streams, fallback)
 }
 
@@ -198,6 +199,7 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
 			}
 			run.ExitCode, run.Execution = &event.Code, event.Execution
+			run.Bench = event.Bench
 			if event.Type == "artifact_error" {
 				if err := run.Enter(build.Retrieving); err != nil {
 					return 0, err

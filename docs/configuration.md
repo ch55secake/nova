@@ -253,3 +253,24 @@ command to stderr. The command's exit status is preserved.
 separately, stdout first. The latest 20 completed compact builds keep
 private, unabridged files under `~/.nova/logs/`. Normal builds stream
 directly without saving logs. `--compact` and `--json` are mutually exclusive.
+## Build benchmarks
+
+From Caelum's root:
+
+```sh
+nova bench --edit apps/cli/src/main.rs -- cargo build --locked -p caelum-cli
+```
+
+Each of three rounds uses an empty `CARGO_TARGET_DIR`, repeats the command
+unchanged, then appends one newline to the builder's copy of the specified file
+and repeats once more. Nova restores the file and drops the temporary directory.
+One reservation and sync cover all rounds. No artifacts are installed and Nova
+doesn't inject sccache. Cold means empty build outputs, not empty system caches.
+Use a command that respects `--target-env` (e.g. `GOCACHE` for Go) and set
+`--toolchain 'go version'` to probe the same environment as the command.
+
+The report on stderr shows process medians and min–max ranges alongside session
+timings. History stores samples by build ID. A median increase of at least 10%
+against the preceding matching session is flagged only when both sessions have
+at least three rounds (`--count`). Matching requires the same checkout, directory,
+command, builder, platform, toolchain probe and result, edit path and target variable.

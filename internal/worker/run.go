@@ -129,6 +129,13 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		return err
 	}
 	started := time.Now()
+	if req.Bench != nil {
+		code, err := benchmark(ctx, root, req, cmd)
+		if err != nil {
+			return fmt.Errorf("benchmark: %w", err)
+		}
+		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), Bench: req.Bench})
+	}
 	if err := cmd.Start(); err != nil {
 		code := 126
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
