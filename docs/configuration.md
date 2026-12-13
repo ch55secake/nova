@@ -316,3 +316,21 @@ The second delta is smaller because rsync also matches data inside a changed
 block. These are loopback measurements with an intact warm receiver, not WAN
 estimates. Nova still uses normal rsync: persistent block storage, recovering
 from missing chunks and insertions that shift block boundaries need more study.
+
+## Independent test shards
+
+```sh
+nova shard --shard ./internal/history --shard ./internal/worker -- go test '{}'
+```
+
+Each `--shard` replaces every standalone `{}` argument with one literal value.
+The executable must be on PATH. Nova checks it and any `--requires TOOL` on the
+default builder and direct fallback. `--platform linux/amd64` restricts eligible
+hosts; `-b NAME` pins every shard. Available lanes follow automatic capacity or
+the configured limit, with final admission controlled by the normal slot locks.
+
+The shards share a source inventory and stream stdout and stderr separately.
+Output can interleave. Each started shard gets its own history entry; artifacts
+are disabled. A failure doesn't stop other shards. The stderr summary includes
+all shards in input order, even queued cancellations. The first failure in that
+order sets the exit status; interruption returns 130.
