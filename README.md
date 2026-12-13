@@ -66,6 +66,10 @@ nova stats --project caelum -- make cli
 
 # Stream build events to an editor or agent
 nova run --json -- make build
+
+# Summarize noisy builds and replay the original streams by build ID
+nova --compact cargo test
+nova history logs 42
 ```
 
 Put Nova flags before the command. Use `nova run --` when a program's name

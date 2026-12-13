@@ -198,6 +198,9 @@ func New(version string) *cobra.Command {
 		},
 	}
 	root.RunE = func(cmd *cobra.Command, args []string) error {
+		if opts.compact && opts.json {
+			return opts.reject(cmd, fmt.Errorf("--compact and --json cannot be combined"))
+		}
 		if len(args) == 0 {
 			if opts.json || cmd != root {
 				return opts.reject(cmd, fmt.Errorf("expected a command; use nova run [flags] -- command [args...]"))
@@ -221,6 +224,7 @@ func New(version string) *cobra.Command {
 	for _, cmd := range []*cobra.Command{root, run} {
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer")
+		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")
 		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
 		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")

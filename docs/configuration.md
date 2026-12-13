@@ -234,3 +234,22 @@ phase transition.
 
 Nova keeps history in `~/.nova/history.db` on the client. It stores the
 command arguments, but no environment variables or command output.
+
+## Compact output
+
+```sh
+nova --compact cargo test --workspace
+nova run --compact -- make check
+nova history logs 42 >stdout.log 2>stderr.log
+```
+
+`--compact` captures the command's two streams locally. When the build ends,
+Nova shows a bounded selection of warnings, errors, test summaries and
+surrounding lines, plus the last lines of other output. It drops routine
+Cargo progress and passing test lines. Nova prints timings and a replay
+command to stderr. The command's exit status is preserved.
+
+`nova history logs ID` replays the original bytes to stdout and stderr
+separately, stdout first. The latest 20 completed compact builds keep
+private, unabridged files under `~/.nova/logs/`. Normal builds stream
+directly without saving logs. `--compact` and `--json` are mutually exclusive.
