@@ -69,6 +69,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
 		run.Workspace = project.Source.ID
+		if cmd.Flags().Changed("sccache") {
+			project.Source.Sccache, _ = cmd.Flags().GetBool("sccache")
+		}
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
 		outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)
 		if err != nil {
