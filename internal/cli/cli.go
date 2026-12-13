@@ -36,6 +36,7 @@ func New(version string) *cobra.Command {
 	}
 	root.SetVersionTemplate("nova {{.Version}}\n")
 	root.SetOut(os.Stdout)
+	styleHelp(root)
 	root.CompletionOptions.DisableDefaultCmd = true
 	var path, selected, preferred string
 	root.PersistentFlags().StringVar(&path, "config", "", "path to user config.toml")
@@ -93,17 +94,29 @@ func New(version string) *cobra.Command {
 	add.Flags().String("fallback", "", "alternate builder when busy")
 	list := &cobra.Command{
 		Use: "list", Short: "List builders (* marks the default)", Args: cobra.NoArgs,
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(c.Builders) == 0 {
 				cmd.Println("No builders registered. Run nova builders add NAME.")
+				return nil
 			}
+			d := output(cmd)
+			var rows [][]string
 			for _, name := range slices.Sorted(maps.Keys(c.Builders)) {
 				marker := " "
 				if name == c.Default {
 					marker = "*"
 				}
-				cmd.Printf("%s %s\t%s\n", marker, name, c.Builders[name].Host)
+				b := c.Builders[name]
+				if d.width == 0 {
+					cmd.Printf("%s %s\t%s\n", marker, name, b.Host)
+					continue
+				}
+				rows = append(rows, []string{marker + " " + name, b.Host, jobSetting(b), cmp.Or(b.Fallback, "—")})
 			}
+			if len(rows) > 0 {
+				return d.table([]string{"  Builder", "SSH host", "Max jobs", "Fallback"}, rows)
+			}
+			return nil
 		},
 	}
 	existing := func(cmd *cobra.Command, args []string) error {
@@ -114,13 +127,13 @@ func New(version string) *cobra.Command {
 		}
 		switch cmd.Name() {
 		case "show":
-			jobs := "auto"
-			if b.MaxJobs != nil {
-				jobs = strconv.Itoa(*b.MaxJobs)
-			}
-			cmd.Printf("Name: %s\nHost: %s\nMax jobs: %s\nDefault: %t\n", name, b.Host, jobs, name == c.Default)
+			d := output(cmd)
+			d.field("Name", d.heading(name))
+			d.field("Host", b.Host)
+			d.field("Max jobs", jobSetting(b))
+			d.field("Default", name == c.Default)
 			if b.Fallback != "" {
-				cmd.Printf("Fallback: %s\n", b.Fallback)
+				d.field("Fallback", b.Fallback)
 			}
 			return nil
 		case "test":
@@ -214,4 +227,11 @@ func New(version string) *cobra.Command {
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")
 	}
 	return root
+}
+
+func jobSetting(b config.Builder) string {
+	if b.MaxJobs == nil {
+		return "auto"
+	}
+	return strconv.Itoa(*b.MaxJobs)
 }

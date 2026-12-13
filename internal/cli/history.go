@@ -10,6 +10,7 @@ import (
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/history"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 )
 
@@ -34,6 +35,9 @@ func historyCommand(builder *string) *cobra.Command {
 			if len(runs) == 0 {
 				cmd.Println("No builds found.")
 				return nil
+			}
+			if d := output(cmd); d.width > 0 {
+				return d.history(runs)
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			if _, err := fmt.Fprintln(w, "ID\tSTARTED\tPROJECT\tBUILDER\tSTATUS\tTOTAL\tCOMMAND"); err != nil {
@@ -73,30 +77,70 @@ func historyCommand(builder *string) *cobra.Command {
 	return list
 }
 
+func (d display) history(runs []build.Run) error {
+	header := []string{"ID", "Status"}
+	if d.width >= 50 {
+		header = append(header, "Builder", "Total")
+	}
+	if d.width >= 75 {
+		header = append(header, "Project")
+	}
+	if d.width >= 98 {
+		header = append(header, "Started")
+	}
+	rows := make([][]string, 0, len(runs))
+	for _, r := range runs {
+		row := []string{strconv.FormatInt(r.ID, 10), d.status(r.Status)}
+		if d.width >= 50 {
+			row = append(row, ansi.Truncate(r.Builder, 10, "…"), duration(r.Total))
+		}
+		if d.width >= 75 {
+			row = append(row, ansi.Truncate(displayArg(r.Project), 18, "…"))
+		}
+		if d.width >= 98 {
+			row = append(row, r.Started.Format("01-02 15:04"))
+		}
+		rows = append(rows, append(row, commandLine(r.Argv)))
+	}
+	return d.table(append(header, "Command"), rows)
+}
+
 func showBuild(cmd *cobra.Command, r build.Run) {
-	cmd.Printf("Build: %d\nStarted: %s\nStatus: %s\n", r.ID, r.Started.Format(time.RFC3339), r.Status)
+	d := output(cmd)
+	d.field("Build", d.heading(strconv.FormatInt(r.ID, 10)))
+	d.field("Started", r.Started.Format(time.RFC3339))
+	d.field("Status", d.status(r.Status))
 	if r.FailedPhase != "" {
-		cmd.Printf("Failure phase: %s\n", r.FailedPhase)
+		d.field("Failure phase", r.FailedPhase)
 	}
 	if r.ExitCode != nil {
-		cmd.Printf("Command exit: %d\n", *r.ExitCode)
+		d.field("Command exit", *r.ExitCode)
 	}
-	cmd.Printf("Command: %s\nBuilder: %s\n", commandLine(r.Argv), r.Builder)
+	d.field("Command", commandLine(r.Argv))
+	d.section("Environment")
+	d.field("Builder", r.Builder)
 	if r.Platform != "" {
-		cmd.Printf("Platform: %s\n", r.Platform)
+		d.field("Platform", r.Platform)
 	}
-	cmd.Printf("Project: %s\nDirectory: %s\n", displayArg(r.Root), displayArg(r.Dir))
+	d.field("Project", displayArg(r.Root))
+	d.field("Directory", displayArg(r.Dir))
 	if r.Workspace != "" {
-		cmd.Printf("Workspace: %s\n", r.Workspace)
+		d.field("Workspace", r.Workspace)
 	}
 	if r.Branch != "" || r.Head != "" {
-		cmd.Printf("Git: %s (dirty: %t)\n", strings.TrimSpace(r.Branch+" "+r.Head), r.Dirty)
+		d.field("Git", fmt.Sprintf("%s (dirty: %t)", strings.TrimSpace(r.Branch+" "+r.Head), r.Dirty))
 	}
-	cmd.Printf("Total: %s\nQueue: %s\nSync: %s\nExecution: %s\nRetrieval: %s\n",
-		duration(r.Total), duration(r.Queue), duration(r.Sync), duration(r.Execution), duration(r.Retrieval))
-	cmd.Printf("Upload: %s\nDownload: %s\n", transferSize(r.Upload), transferSize(r.Download))
+	d.section("Timings")
+	d.field("Total", duration(r.Total))
+	d.field("Queue", duration(r.Queue))
+	d.field("Sync", duration(r.Sync))
+	d.field("Execution", duration(r.Execution))
+	d.field("Retrieval", duration(r.Retrieval))
+	d.section("Transfers")
+	d.field("Upload", transferSize(r.Upload))
+	d.field("Download", transferSize(r.Download))
 	for _, a := range r.Artifacts {
-		cmd.Printf("Artifact: %s (%d bytes)\n", displayArg(a.Path), a.Size)
+		d.field("Artifact", fmt.Sprintf("%s (%d bytes)", displayArg(a.Path), a.Size))
 	}
 }
 
