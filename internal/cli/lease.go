@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/spf13/cobra"
 )
 
 type lease struct {
@@ -18,32 +20,82 @@ type lease struct {
 	provider string
 }
 
+type hooks struct {
+	config.Provider
+	home string
+	ttl  time.Duration
+	diag io.Writer
+}
+
+func (l lease) hooks(diag io.Writer) (hooks, error) {
+	p, ok := l.policy.Providers[l.provider]
+	if !ok {
+		return hooks{}, fmt.Errorf("unknown provider %q; configure it in policy.toml", l.provider)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return hooks{}, err
+	}
+	ttl, err := p.Lifetime()
+	return hooks{p, home, ttl, diag}, err
+}
+
+func (h hooks) call(ctx context.Context, argv []string, id string, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Args = append(cmd.Args, id)
+	cmd.Dir = h.home
+	cmd.Stderr = h.diag
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = append(cmd.Environ(), "NOVA_LEASE_TTL_SECONDS="+strconv.FormatInt(int64(h.ttl/time.Second), 10))
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
+func newLeaseID() string { return "nova-" + strings.ToLower(rand.Text()) }
+
+func providersCommand(c *config.Config) *cobra.Command {
+	group := &cobra.Command{Use: "providers", Short: "Manage reusable provider builders"}
+	for _, action := range []string{"status", "stop"} {
+		group.AddCommand(&cobra.Command{Use: action + " NAME", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+			l := lease{policy: c.Policy, provider: args[0]}
+			h, err := l.hooks(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if h.ttl == 0 {
+				return fmt.Errorf("provider %s uses one-off leases", args[0])
+			}
+			return l.pool(h).manage(cmd.Context(), action, cmd.OutOrStdout())
+		}})
+	}
+	return group
+}
+
 // The client supplies the lease ID so even a partial create can be torn down.
 // Neither the workload nor the project supplies arguments to these hooks.
 func (l lease) run(ctx context.Context, diag io.Writer, execute func(config.Builder) error) (result error) {
-	home, err := os.UserHomeDir()
+	h, err := l.hooks(diag)
 	if err != nil {
 		return err
-	}
-	id := "nova-" + strings.ToLower(rand.Text())
-	provider := l.policy.Providers[l.provider]
-	hook := func(ctx context.Context, argv []string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Args = append(cmd.Args, id)
-		cmd.Dir = home
-		cmd.Stderr = diag
-		cmd.WaitDelay = 2 * time.Second
-		return cmd
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if h.ttl > 0 {
+		return l.pool(h).run(ctx, execute)
+	}
+	id := newLeaseID()
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-		cmd := hook(cleanup, provider.Destroy)
-		cmd.Stdout = diag
-		if err := cmd.Run(); err != nil {
+		out, err := h.call(context.WithoutCancel(ctx), h.Destroy, id, 2*time.Minute)
+		if out != "" {
+			_, _ = fmt.Fprintln(diag, out)
+		}
+		if err != nil {
 			err = fmt.Errorf("release %s lease %s: %w", l.provider, id, err)
 			if result == nil {
 				result = err
@@ -52,13 +104,10 @@ func (l lease) run(ctx context.Context, diag io.Writer, execute func(config.Buil
 			}
 		}
 	}()
-	create, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	out, err := hook(create, provider.Create).Output()
+	host, err := h.call(ctx, h.Create, id, 10*time.Minute)
 	if err != nil {
 		return fmt.Errorf("create %s lease %s: %w", l.provider, id, err)
 	}
-	host := strings.TrimSpace(string(out))
 	if err := l.policy.CheckHost(host); err != nil {
 		return fmt.Errorf("provider %s: %w", l.provider, err)
 	}

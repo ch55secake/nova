@@ -98,6 +98,39 @@ leases after a client crash. Cleanup errors include the lease ID and preserve
 an earlier workload failure. Only `--provision` starts a lease; project files,
 queue pressure and connection failures cannot trigger provisioning.
 
+### Reusable builders
+
+To share one machine per local user and provider across commands and
+worktrees, add these settings to the provider above:
+
+```toml
+idle_timeout = "2h"
+check = ["/opt/build-tools/lease", "check"]
+renew = ["/opt/build-tools/lease", "renew"]
+```
+
+Use `nova providers status sandbox` to inspect it and `nova providers stop
+sandbox` to remove it early. Stop refuses while a build is active. Stop before
+changing providers or accounts. Only share machines across trusted projects:
+source and caches remain on the machine, and idle time may be billed.
+
+Nova appends the lease ID to all four hooks. `create` and `renew` must set a
+server-side lifetime of `NOVA_LEASE_TTL_SECONDS` seconds (whole seconds,
+minimum one minute). Nova renews during long builds and after the last user
+finishes, including on failure or cancellation. No local daemon is required.
+`check` returns 0 for a usable machine, 3 only for confirmed expiry, and any
+other nonzero status for an error. Only confirmed expiry allows replacement.
+Nova runs `destroy` to clean up expired or incomplete leases before replacing
+them. Session metadata lives under `~/.nova/providers/NAME/`.
+
+The optional [Boat adapter](../contrib/providers/boat.py) needs Python 3.9+,
+the authenticated `boat` CLI on PATH (or `BOAT_BIN`), curl and OpenSSH.
+Use `["/absolute/path/python3", "/absolute/path/boat.py", "create"]`
+and the corresponding `check`, `renew` and `destroy` arrays. Put
+`Include ~/.ssh/nova-boat/*/config` before your first SSH `Host` block.
+The adapter uses api.ipify.org to restrict inbound access to the client's
+IPv4 address and pins the SSH host key through the provider API.
+
 ## Parallel builds
 
 Run multiple `nova` commands from separate terminals or agents, even in
