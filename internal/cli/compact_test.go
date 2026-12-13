@@ -20,7 +20,7 @@ func TestCompactFailureAndReplay(t *testing.T) {
 	cmd.SetContext(t.Context())
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostics)
-	r := &build.Run{Started: time.Now(), Builder: "aegis", Argv: []string{"cargo", "test"}}
+	r := &build.Run{Started: time.Now(), Builder: "mac-builder", Argv: []string{"cargo", "test"}}
 	stdout := strings.Repeat("test sample ... ok\n", 2000) + "test result: FAILED. 1 failed\n"
 	stderr := "\x1b[31mwarning:\x1b[0m unused\n --> src/a.rs:2\n" +
 		strings.Repeat("   Compiling crate\n", 2000) + strings.Repeat("z", 1<<20) +

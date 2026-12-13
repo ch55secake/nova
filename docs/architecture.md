@@ -1,7 +1,4 @@
-# How Nova will run a build
-
-This is the MVP design. The commands and configuration below are planned
-interfaces. See the [roadmap](roadmap.md) for implementation status.
+# How Nova runs a build
 
 The developer edits files locally. Nova sends the working tree to one
 pre-provisioned machine, runs the existing build command there and brings
@@ -10,16 +7,16 @@ back selected outputs. A build never requires a commit or a push.
 ## CLI contract
 
 ```sh
-nova builders add aegis
-nova builders add rake --fallback aegis
-nova builders set aegis --fallback rake
-nova builders default aegis
+nova builders add mac-builder
+nova builders add linux-builder --fallback mac-builder
+nova builders set mac-builder --fallback linux-builder
+nova builders default mac-builder
 
 nova make cli
-nova --prefer rake go test ./...
-nova -b rake cargo build --release
+nova --prefer linux-builder go test ./...
+nova -b linux-builder cargo build --release
 nova run -- npm run build
-nova history --project nova -b aegis
+nova history --project nova -b mac-builder
 nova history show 42
 nova run --json -- cargo test -- --nocapture
 ```
@@ -32,9 +29,16 @@ as the caller, even when syncing a larger project root.
 
 Builder registration is local and explicit. Store SSH aliases, the default
 builder and capacity limits in `nova/config.toml` under `os.UserConfigDir()`.
-Use OpenSSH's existing host, identity and connection settings. Atheon is
-the initial client; Aegis (`darwin/arm64`) and Rake (`linux/amd64`) are the
-initial builders. GT3RS is excluded. Telemetry never enrols builders.
+Use OpenSSH's existing host, identity and connection settings.
+
+## Configuration boundaries
+
+- Nova owns transport, workspace isolation, scheduling and execution. Do not
+  embed a particular fleet, network, provider or project's commands in it.
+- The user owns machine identities, credentials, connectivity, exclusions
+  and provisioning. Only explicitly registered machines are candidates.
+- A project's `nova.toml` describes workload inputs, outputs and requirements.
+  It cannot register hosts, override user policy or run local provisioning hooks.
 
 The builder provides Git, rsync and the project's toolchain in its
 non-interactive SSH environment. `nova doctor` should report missing tools
@@ -85,8 +89,8 @@ derive the transfer path from the worktree ID and replica index.
 For Git projects, transfer missing objects directly from the local repository
 to `refs/nova/source` in the workspace repository. Set its detached HEAD to
 the local revision without checking out over the synced files. Never copy the
-local `.git` directory or a linked worktree's `.git` pointer. Caelum's macOS
-packager uses both `git rev-parse --show-toplevel` and `git rev-parse HEAD`.
+local `.git` directory or a linked worktree's `.git` pointer. This preserves
+`git rev-parse --show-toplevel` and `git rev-parse HEAD` for packaging scripts.
 
 Use the revision as the index for an unstaged repository root. For staged
 changes or a nested project root, send filtered `git ls-files --stage -z`
@@ -111,7 +115,7 @@ target directory.
 
 ## Project configuration and artifacts
 
-Example `nova.toml` for Caelum:
+Example `nova.toml` for Example:
 
 ```toml
 [sync]
@@ -119,17 +123,17 @@ exclude = ["target/", "node_modules/"]
 
 [[artifacts]]
 command = ["make", "cli"]
-paths = ["target/debug/caelum"]
+paths = ["target/debug/example"]
 
 [[artifacts]]
 command = ["make", "app"]
-paths = ["target/aarch64-apple-darwin/release/bundle/macos/Caelum.app"]
+paths = ["target/aarch64-apple-darwin/release/bundle/macos/Example.app"]
 
 [[artifacts]]
 command = ["make", "build"]
 paths = [
-    "target/debug/caelum",
-    "target/aarch64-apple-darwin/release/bundle/macos/Caelum.app",
+    "target/debug/example",
+    "target/aarch64-apple-darwin/release/bundle/macos/Example.app",
 ]
 ```
 

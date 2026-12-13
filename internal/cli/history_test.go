@@ -19,7 +19,7 @@ func TestHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	if _, err := run(config, "builders", "add", "mac", "--host", "aegis"); err != nil {
+	if _, err := run(config, "builders", "add", "mac", "--host", "mac-builder"); err != nil {
 		t.Fatal(err)
 	}
 	// Fail locally before attempting SSH. The original error stays intact.
@@ -34,7 +34,7 @@ func TestHistory(t *testing.T) {
 	if err != nil || !strings.Contains(out, `make "two words" "" "a\nb"`) || !strings.Contains(out, "failed") {
 		t.Fatalf("list: %q, %v", out, err)
 	}
-	for _, args := range [][]string{{"--project", "subdir"}, {"-b", "aegis"}} {
+	for _, args := range [][]string{{"--project", "subdir"}, {"-b", "mac-builder"}} {
 		if out, err := run(config, append([]string{"history"}, args...)...); err != nil || out != "No builds found.\n" {
 			t.Fatalf("filter %v: %q, %v", args, out, err)
 		}
