@@ -25,3 +25,7 @@ jobs:
     uses: ch55secake/cheesecake-factory/.github/workflows/go-vuln.yml@92e4441efa5a11f9c3f704a5ce48cf752cde38de
     with:
       go-version-input: '1.26.x'
+
+  izanami:
+    name: izanami
+    uses: ch55secake/cheesecake-factory/.github/workflows/izanami.yml@8792a9604331f9ebb844c4f31473c0e6d5862c25
