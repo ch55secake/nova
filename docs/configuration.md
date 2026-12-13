@@ -108,8 +108,11 @@ on the builder too.
 
 For Git projects, Nova sends missing commits directly to the builder. It
 syncs tracked files as they exist on disk, plus untracked files that Git
-doesn't ignore. Your staging area stays local. Plain directories use file
-sync alone.
+doesn't ignore. The builder gets a separate Git index reflecting staged
+changes. For checks that use `git ls-files`, stage new files with `git add`
+before running Nova; no commit is required. Untracked files remain untracked.
+If you edit a staged file again, the command reads the latest working copy
+while `git show :path` reads the staged version. Plain directories use file sync alone.
 
 By default, uploads skip `.git`, `.nova`, `.ssh`, `.DS_Store`, `.env`,
 `.env.*`, `target/` and `node_modules/`. Add exclusions in `nova.toml`:
@@ -121,7 +124,7 @@ exclude = ["*.log", "scratch/", "assets/generated/"]
 
 Names match at any depth. Paths containing a slash match relative to the
 project root; a trailing slash restricts a pattern to directories. These
-rules filter working files, not the contents of Git history.
+rules filter working files and staged uploads, not the contents of Git history.
 
 The worker prefers the primary workspace under `~/.nova/workspaces/` for
 each client and worktree. Overlapping builds use other persistent copies,

@@ -6,7 +6,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 6
+const Protocol = 7
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -35,6 +35,7 @@ const (
 
 type Prepare struct {
 	Files []string `json:"files"`
+	Index *string  `json:"index,omitempty"`
 }
 
 // Ready is sent only once the reservation is held and the workspace is

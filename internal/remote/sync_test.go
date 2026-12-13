@@ -122,10 +122,13 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 	write("ignored", "private")
 	write("nova.toml", "[sync]\nexclude = ['private-*']\n")
 	write("private-file", "private")
+	git("add", "private-file")
+	privateBlob := git("rev-parse", ":private-file")
 	write("input", "two")
 	git("add", "input")
 	write("input", "new")
 	write("space name", "untracked")
+	git("add", "space name")
 	if err := os.Symlink("input", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +136,11 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 		test -x input && test -L link || exit 1
 		test "$(cat link)" = new
 		test "$(cat 'space name')" = untracked
+		git ls-files --error-unmatch 'space name' >/dev/null
+		test "$(git show :input)" = two
+		test "$(git show HEAD:input)" = one
+		test -z "$(git ls-files -- link nova.toml private-file)"
+		if git cat-file -e `+privateBlob+`; then exit 1; fi
 		test ! -e ignored
 		test ! -e private-file
 		mkdir target
@@ -155,15 +163,17 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 	if err := os.Chtimes(input, time.Now(), stat.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(filepath.Join(dir, "space name"), filepath.Join(dir, "renamed")); err != nil {
-		t.Fatal(err)
-	}
+	git("mv", "space name", "renamed")
 	run(dir, `
 		test "$(cat input)" = now
 		test ! -e "space name"
 		test -e renamed
+		test "$(git ls-files -- 'space name' renamed)" = renamed
+		test "$(git show :input)" = two
 		test "$(cat target/cache)" = warm
 	`)
+	git("reset", "-q", "HEAD", "--", "renamed", "private-file")
+	run(dir, `test -e renamed; test -z "$(git ls-files -- renamed)"`)
 	git("commit", "-qm", "test: advance unpublished HEAD")
 	if err := os.Remove(input); err != nil {
 		t.Fatal(err)
@@ -173,11 +183,15 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 	}
 	linked := filepath.Join(t.TempDir(), "linked")
 	git("worktree", "add", "--detach", linked, first)
+	git("-C", linked, "rm", "--cached", "input", ".gitignore")
 	run(linked, `
 		test -d .git
 		test ! -e target/cache
 		test "$(cat input)" = one
+		test -z "$(git ls-files)"
 	`)
+	git("-C", linked, "reset", "-q", "HEAD")
+	run(linked, `git ls-files --error-unmatch input`)
 	run(dir, `test -f target/cache; test ! -e input`)
 	if result.Upload != (build.Transfer{}) {
 		t.Fatalf("unchanged upload: %+v", result.Upload)
