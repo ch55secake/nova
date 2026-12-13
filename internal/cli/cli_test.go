@@ -121,9 +121,24 @@ exec /bin/sh -c "$8"`,
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", dir)
-	if _, err := run(path, "builders", "add", "linux-builder", "--host", "linux-box"); err != nil {
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	cfg, err := os.UserConfigDir()
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cfg, "nova"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "nova", "policy.toml"), []byte("[routes]\noffline = ['linux-box']"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if _, err := run(path, "builders", "add", "linux-builder", "--host", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(path, "builders", "add", "linux-box", "--fallback", "linux-builder"); err == nil {
+		t.Fatal("accepted overlapping fallback route")
 	}
 	if out, err := run(path, "doctor"); err != nil || !strings.Contains(out, "Linux x86_64") {
 		t.Fatalf("probe: %q, %v", out, err)

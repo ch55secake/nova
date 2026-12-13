@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,17 +40,10 @@ func (s sharedStream) Write(p []byte) (int, error) {
 
 // Resolve only the selected builder and its direct fallback. Explicit pins
 // already clear Fallback. Check the workload's executable before admitting work.
-func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, platform string, tools []string) ([]shardHost, error) {
+func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirements workspace.Requirements) ([]shardHost, error) {
 	name, b, err := resolve()
 	if err != nil {
 		return nil, err
-	}
-	var checks []string
-	for _, tool := range tools {
-		if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$`).MatchString(tool) {
-			return nil, fmt.Errorf("expected a PATH executable, got %q", tool)
-		}
-		checks = append(checks, "command -v "+tool+" >/dev/null")
 	}
 	names := []string{name}
 	if b.Fallback != "" {
@@ -68,16 +59,8 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, platform
 			defer cancel()
 			builder := c.Builders[n]
 			builder.Fallback = ""
-			client := remote.SSH{Host: builder.Host, Stderr: diag}
+			client := remote.SSH{Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
 			d, err := client.Deploy(ctx)
-			if err == nil && platform != "" && d.Platform != platform {
-				err = fmt.Errorf("platform %s, need %s", d.Platform, platform)
-			}
-			if err == nil {
-				if e := client.Command(ctx, strings.Join(checks, " && ")).Run(); e != nil {
-					err = fmt.Errorf("check executables %v: %w", tools, e)
-				}
-			}
 			if err != nil {
 				_, _ = fmt.Fprintf(diag, "nova: skipping %s: %v\n", n, err)
 				return
@@ -92,7 +75,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, platform
 	wg.Wait()
 	hosts := slices.DeleteFunc(candidates, func(h shardHost) bool { return h.slots == 0 })
 	if len(hosts) == 0 {
-		return nil, fmt.Errorf("no compatible builder for %v", tools)
+		return nil, fmt.Errorf("no compatible builder for %v", requirements.Tools)
 	}
 	if len(hosts) == 2 {
 		for i, h := range hosts {
@@ -154,15 +137,19 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if len(shards) == 0 || !slices.Contains(args[1:], "{}") {
 			return fmt.Errorf("supply --shard VALUE and a standalone {} argument")
 		}
-		hosts, err := shardHosts(cmd, resolve, c, platform, append([]string{args[0]}, requires...))
-		if err != nil {
-			return err
-		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
 		}
 		p, err := workspace.Scan(cmd.Context(), cwd)
+		if err != nil {
+			return err
+		}
+		p.Requirements, err = p.Requirements.With(platform, append([]string{args[0]}, requires...))
+		if err != nil {
+			return err
+		}
+		hosts, err := shardHosts(cmd, resolve, c, p.Requirements)
 		if err != nil {
 			return err
 		}

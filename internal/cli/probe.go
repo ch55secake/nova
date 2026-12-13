@@ -26,10 +26,16 @@ for tool in go cargo sccache; do
 done
 `
 
-func probe(cmd *cobra.Command, host string) error {
+func probe(cmd *cobra.Command, b config.Builder) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 20*time.Second)
 	defer cancel()
-	client := remote.SSH{Host: host, Stderr: cmd.ErrOrStderr()}
+	client := remote.SSH{Host: b.Host, Routes: b.Routes, Stderr: cmd.ErrOrStderr()}
+	if len(client.Routes) > 0 {
+		if _, err := client.Detect(ctx); err != nil {
+			return err
+		}
+	}
+	host := client.Host
 	ssh := client.Command(ctx, diagnostics)
 	if d := output(cmd); d.width > 0 {
 		cmd.Println(d.heading("Checking " + host))
@@ -47,7 +53,7 @@ func probe(cmd *cobra.Command, host string) error {
 func deploy(cmd *cobra.Command, builder config.Builder) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 	defer cancel()
-	client := remote.SSH{Host: builder.Host, Stderr: cmd.ErrOrStderr()}
+	client := remote.SSH{Host: builder.Host, Routes: builder.Routes, Stderr: cmd.ErrOrStderr()}
 	d, err := client.Deploy(ctx)
 	if err != nil {
 		return err
@@ -57,7 +63,7 @@ func deploy(cmd *cobra.Command, builder config.Builder) error {
 		action = "Reused"
 	}
 	out := output(cmd)
-	cmd.Printf("%s %s worker %s on %s\n", out.heading(action), d.Platform, d.Digest[:12], builder.Host)
+	cmd.Printf("%s %s worker %s on %s\n", out.heading(action), d.Platform, d.Digest[:12], client.Host)
 	limit, mode := builder.JobLimit(), "fixed"
 	if limit == 0 {
 		limit, mode = d.Capacity.Jobs(), "auto"
