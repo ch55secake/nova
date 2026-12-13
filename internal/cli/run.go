@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 
 type runOptions struct {
 	cacheProbe  string
+	snapshot    *workspace.Project
 	result      *build.Run
 	json        bool
 	compact     bool
@@ -69,9 +70,15 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 	}
 	run.Root, run.Project, run.Dir = cwd, filepath.Base(cwd), "."
 	return opts.observe(cmd, run, func(streams remote.Streams) error {
-		project, err := workspace.Scan(cmd.Context(), cwd)
-		if err != nil {
-			return fmt.Errorf("scan working tree: %w", err)
+		project := opts.snapshot
+		if project == nil {
+			project, err = workspace.Scan(cmd.Context(), cwd)
+			if err != nil {
+				return fmt.Errorf("scan working tree: %w", err)
+			}
+		} else {
+			copy := *project
+			project = &copy
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
 		run.Workspace = project.Source.ID
