@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -27,8 +28,25 @@ type Policy struct {
 }
 
 type Provider struct {
-	Create  []string `toml:"create"`
-	Destroy []string `toml:"destroy"`
+	Create      []string `toml:"create"`
+	Destroy     []string `toml:"destroy"`
+	Check       []string `toml:"check,omitempty"`
+	Renew       []string `toml:"renew,omitempty"`
+	IdleTimeout string   `toml:"idle_timeout,omitempty"`
+}
+
+func (p Provider) Lifetime() (time.Duration, error) {
+	if p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
+		return 0, nil
+	}
+	ttl, err := time.ParseDuration(p.IdleTimeout)
+	if err != nil || ttl < time.Minute || ttl%time.Second != 0 {
+		return 0, fmt.Errorf("idle_timeout must be a whole number of seconds, at least 1m")
+	}
+	if len(p.Check) == 0 || !filepath.IsAbs(p.Check[0]) || len(p.Renew) == 0 || !filepath.IsAbs(p.Renew[0]) {
+		return 0, fmt.Errorf("idle_timeout requires absolute check and renew commands")
+	}
+	return ttl, nil
 }
 
 type Builder struct {
@@ -65,6 +83,9 @@ func (c Config) validate() error {
 	for name, provider := range c.Policy.Providers {
 		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
 			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
+		}
+		if _, err := provider.Lifetime(); err != nil {
+			return fmt.Errorf("provider %q: %w", name, err)
 		}
 	}
 	for host, routes := range c.Policy.Routes {
