@@ -10,8 +10,8 @@ import (
 
 func TestHistoryPreview(t *testing.T) {
 	runs := []build.Run{
-		{ID: 42, Status: "failed", Project: "開発", Builder: "aegis", Argv: []string{"make", strings.Repeat("界", 80)}},
-		{ID: 41, Status: "succeeded", Project: "app", Builder: "rake", Argv: []string{"make", "check"}},
+		{ID: 42, Status: "failed", Project: "開発", Builder: "mac-builder", Argv: []string{"make", strings.Repeat("界", 80)}},
+		{ID: 41, Status: "succeeded", Project: "app", Builder: "linux-builder", Argv: []string{"make", "check"}},
 	}
 	for _, width := range []int{32, 60, 80, 120} {
 		var out strings.Builder

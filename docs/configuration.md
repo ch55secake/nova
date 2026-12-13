@@ -3,33 +3,39 @@
 ## SSH and builder selection
 
 Nova uses your OpenSSH configuration for usernames, keys, ports and jump
-hosts. Check that `ssh aegis` works first. Nova runs non-interactively, so
-the builder's tools must be on the PATH available to `ssh aegis 'command -v git'`.
+hosts. Check that `ssh mac-builder` works first. Nova runs non-interactively, so
+the builder's tools must be on the PATH available to `ssh mac-builder 'command -v git'`.
 Remote commands receive no terminal or stdin.
 
 Register an SSH alias directly or give it a shorter name with `--host`:
 
 ```sh
-nova builders add aegis
-nova builders add linux --host rake --max-jobs 2
+nova builders add mac-builder
+nova builders add linux-builder --host build-server --max-jobs 2
 nova builders list
-nova builders show linux
-nova doctor -b linux
-nova builders default linux
+nova builders show linux-builder
+nova doctor -b linux-builder
+nova builders default linux-builder
 ```
 
 `nova doctor` checks the selected builder's platform, Git and rsync versions,
 and reports Go and Cargo paths when available. Nova deploys its worker on
 first use over SSH. The builder needs `sha256sum` or `shasum` to verify it.
-Run `nova builders deploy linux` to install or verify the worker separately.
+Run `nova builders deploy linux-builder` to install or verify the worker separately.
 
-`nova builders remove linux` removes the local registration. If another
+`nova builders remove linux-builder` removes the local registration. If another
 builder uses it as a fallback, clear that setting first. If it was the
 default, choose another with `nova builders default NAME`.
 
 Nova stores registrations in `~/Library/Application Support/nova/config.toml`
 on macOS or `$XDG_CONFIG_HOME/nova/config.toml` (normally
 `~/.config/nova/config.toml`) on Linux. Use `--config PATH` for a separate file.
+
+Optional user policy lives in `policy.toml` in the **default** Nova config
+directory, even with `--config`. Set `excluded_hosts = ["private"]` to reject
+that builder name or SSH alias, including `private.example.org`. Matching is
+case-insensitive by full name or first DNS label, before SSH alias resolution.
+The default exclusion list is empty. Builder edits never rewrite policy.
 
 ## Parallel builds
 
@@ -50,10 +56,10 @@ Running jobs finish normally. Linux also accounts for Go's CPU quota and
 affinity detection and cgroup v2 memory limits.
 
 ```sh
-nova builders show aegis                 # local setting
-nova builders deploy aegis               # current limit and builder resources
-nova builders set aegis --max-jobs 1     # fixed limit for future commands
-nova builders set aegis --max-jobs auto  # restore automatic sizing
+nova builders show mac-builder                 # local setting
+nova builders deploy mac-builder               # current limit and builder resources
+nova builders set mac-builder --max-jobs 1     # fixed limit for future commands
+nova builders set mac-builder --max-jobs auto  # restore automatic sizing
 ```
 
 Existing numeric `max_jobs` settings, including the previous default of `1`,
@@ -66,17 +72,17 @@ to the shared slots.
 With both SSH aliases registered, set each builder as the other's fallback:
 
 ```sh
-nova builders set aegis --fallback rake
-nova builders set rake --fallback aegis
+nova builders set mac-builder --fallback linux-builder
+nova builders set linux-builder --fallback mac-builder
 ```
 
 Nova tries the default builder first. Use `--prefer` to choose which builder
 to try first for one command, without changing the default for other sessions.
 
 ```sh
-nova --prefer rake go test ./...    # Rake first, then Aegis if Rake is full
-nova --prefer aegis cargo test      # Aegis first, then Rake if Aegis is full
-nova -b rake uname -sm              # Rake only, even when busy
+nova --prefer linux-builder go test ./...    # linux-builder first, then mac-builder if linux-builder is full
+nova --prefer mac-builder cargo test      # mac-builder first, then linux-builder if mac-builder is full
+nova -b linux-builder uname -sm              # linux-builder only, even when busy
 ```
 
 When all slots on the preferred builder are occupied, Nova immediately
@@ -97,7 +103,7 @@ PATH, Nova keeps waiting for the primary. It does not inspect nested commands
 or retry failed builds.
 
 ```sh
-nova builders set aegis --fallback=''    # disable only Aegis → Rake
+nova builders set mac-builder --fallback=''    # disable only mac-builder → linux-builder
 ```
 
 ## Working files
@@ -152,7 +158,7 @@ environment takes precedence over Cargo configuration files.
 Each replica keeps its own `target/`. Cacheable Rust compilations use
 the builder user's `~/.nova/sccache` and `~/.nova/sccache.sock` by default.
 Existing sccache server and directory settings take precedence. Inspect hits
-with `nova -b aegis --sccache sccache --show-stats`. Cache keys and eviction
+with `nova -b mac-builder --sccache sccache --show-stats`. Cache keys and eviction
 are managed by sccache; incremental workspace crates still use Cargo's local
 outputs. Two cold builds can both miss before either stores a result.
 
@@ -195,10 +201,10 @@ output paths to keep both results.
 
 ```sh
 nova history                            # 20 most recent builds, newest first
-nova history --project nova -b aegis -n 5
+nova history --project nova -b mac-builder -n 5
 nova history show 42                    # use an ID from the list
 nova stats                              # latest 100 matching builds
-nova stats --project caelum -b aegis -- make cli
+nova stats --project example -b mac-builder -- make cli
 ```
 
 `--project` matches the project root's directory name. `--builder` matches
@@ -253,15 +259,18 @@ command to stderr. The command's exit status is preserved.
 separately, stdout first. The latest 20 completed compact builds keep
 private, unabridged files under `~/.nova/logs/`. Normal builds stream
 directly without saving logs. `--compact` and `--json` are mutually exclusive.
+
 ## Build benchmarks
 
-From Caelum's root:
+Specify how the workload selects a fresh output directory and how to identify
+its toolchain. For example:
 
 ```sh
-nova bench --edit apps/cli/src/main.rs -- cargo build --locked -p caelum-cli
+nova bench --edit cmd/nova/main.go --target-env GOCACHE --toolchain 'go version' -- go build ./cmd/nova
+nova bench --edit src/main.rs --target-env CARGO_TARGET_DIR --toolchain 'rustc -Vv; cargo -V' -- cargo build
 ```
 
-Each of three rounds uses an empty `CARGO_TARGET_DIR`, repeats the command
+Each of three rounds uses an empty directory for `--target-env`, repeats the command
 unchanged, then appends one newline to the builder's copy of the specified file
 and repeats once more. Nova restores the file and drops the temporary directory.
 One reservation and sync cover all rounds. No artifacts are installed and Nova
@@ -304,7 +313,7 @@ One byte changes in a 32 MiB deterministic file. Both paths use Nova's rsync
 options over a local SSH stand-in. The alternative retains a 64 KiB block
 inventory, hashes all blocks, rsyncs changed blocks and reassembles the file.
 Timing includes chunking and reconstruction, excludes seeding and final equality
-checks. Literal bytes exclude protocol overhead. On Aegis (M4, openrsync),
+checks. Literal bytes exclude protocol overhead. On mac-builder (M4, openrsync),
 median of three five-edit averages:
 
 | Method | Literal bytes/edit | Time/edit |

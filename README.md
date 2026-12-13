@@ -13,12 +13,12 @@ nova go test ./...
 ## Get started
 
 Pick a **builder**: an Apple silicon Mac or x86-64 Linux machine with your
-project's toolchain installed. Use its SSH alias in place of `aegis` below.
+project's toolchain installed. Use its SSH alias in place of `mac-builder` below.
 You'll need Git and rsync on both machines and non-interactive SSH access.
 
 ```sh
 brew install ch55secake/tap/nova
-nova builders add aegis
+nova builders add mac-builder
 nova doctor
 ```
 
@@ -40,12 +40,12 @@ limit](docs/configuration.md#parallel-builds) from its CPUs and memory.
 
 ```sh
 # Pin one command to a second builder
-nova builders add rake --fallback aegis
-nova -b rake uname -sm
+nova builders add linux-builder --fallback mac-builder
+nova -b linux-builder uname -sm
 
-# Allow overflow both ways. Try Rake first for just this test run.
-nova builders set aegis --fallback rake
-nova --prefer rake go test ./...
+# Allow overflow both ways. Try linux-builder first for just this test run.
+nova builders set mac-builder --fallback linux-builder
+nova --prefer linux-builder go test ./...
 
 # Pass flags through to Cargo and its test runner
 nova cargo test --release -- --nocapture
@@ -57,12 +57,12 @@ nova run --artifact dist -- sh -c 'npm ci && npm run build'
 nova go test -json ./... | jq 'select(.Action == "fail")'
 
 # Find a build and inspect its timings and transfers
-nova history -b aegis
+nova history -b mac-builder
 nova history show 42
 
 # Compare successful build timings by builder
 nova stats
-nova stats --project caelum -- make cli
+nova stats --project example -- make cli
 
 # Stream build events to an editor or agent
 nova run --json -- make build

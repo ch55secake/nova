@@ -14,15 +14,15 @@ func TestCommandArguments(t *testing.T) {
 		prefix []string
 		argv   []string
 	}{
-		{[]string{"-b", "rake"}, []string{"cargo", "test", "--release", "--", "--nocapture"}},
-		{[]string{"run", "--builder", "rake", "--"}, []string{"builders", "--help", "", "two words", "a'b"}},
-		{[]string{"-b", "rake", "run"}, []string{"go", "test", "--builder", "other", "--version", "--json"}},
+		{[]string{"-b", "linux-builder"}, []string{"cargo", "test", "--release", "--", "--nocapture"}},
+		{[]string{"run", "--builder", "linux-builder", "--"}, []string{"builders", "--help", "", "two words", "a'b"}},
+		{[]string{"-b", "linux-builder", "run"}, []string{"go", "test", "--builder", "other", "--version", "--json"}},
 	} {
 		root := New("dev")
 		var got []string
 		capture := func(cmd *cobra.Command, args []string) error {
 			got = args
-			if builder, _ := cmd.Flags().GetString("builder"); builder != "rake" {
+			if builder, _ := cmd.Flags().GetString("builder"); builder != "linux-builder" {
 				t.Errorf("selected builder %q", builder)
 			}
 			return nil
@@ -46,8 +46,8 @@ func TestCommandArguments(t *testing.T) {
 func TestConflictingBuilderFlags(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	for _, args := range [][]string{
-		{"--prefer", "rake", "-b", "aegis", "make"},
-		{"-b", "aegis", "run", "--prefer", "rake", "--", "make"},
+		{"--prefer", "linux-builder", "-b", "mac-builder", "make"},
+		{"-b", "mac-builder", "run", "--prefer", "linux-builder", "--", "make"},
 	} {
 		if _, err := run(path, args...); err == nil || !strings.Contains(err.Error(), "prefer") || !strings.Contains(err.Error(), "builder") {
 			t.Fatalf("%v: expected conflicting flags, got %v", args, err)

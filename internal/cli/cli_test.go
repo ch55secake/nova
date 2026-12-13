@@ -27,25 +27,25 @@ func TestBuilderLifecycle(t *testing.T) {
 			t.Fatalf("%v: got %q, %v; want %q", args, got, err, want)
 		}
 	}
-	check("Registered", "builders", "add", "rake", "--host", "linux-box", "--max-jobs", "1")
-	check("Registered", "builders", "add", "aegis", "--fallback", "rake")
-	check("  aegis\taegis\n* rake\tlinux-box", "builders", "list")
-	check("Max jobs: auto", "builders", "show", "aegis")
-	check("Max jobs: 1", "builders", "show", "rake")
-	check("", "builders", "set", "rake", "--max-jobs", "4")
-	check("Host: linux-box\nMax jobs: 4\nDefault: true", "builders", "show", "rake")
-	check("", "builders", "set", "rake", "--fallback", "aegis")
-	check("Max jobs: 4\nDefault: true\nFallback: aegis", "builders", "show", "rake")
-	check("Default: false\nFallback: rake", "builders", "show", "aegis")
-	check("", "builders", "set", "rake", "--max-jobs", "auto")
-	check("Host: linux-box\nMax jobs: auto\nDefault: true\nFallback: aegis", "builders", "show", "rake")
-	if _, err := run(path, "builders", "remove", "aegis"); err == nil {
+	check("Registered", "builders", "add", "linux-builder", "--host", "linux-box", "--max-jobs", "1")
+	check("Registered", "builders", "add", "mac-builder", "--fallback", "linux-builder")
+	check("* linux-builder\tlinux-box\n  mac-builder\tmac-builder", "builders", "list")
+	check("Max jobs: auto", "builders", "show", "mac-builder")
+	check("Max jobs: 1", "builders", "show", "linux-builder")
+	check("", "builders", "set", "linux-builder", "--max-jobs", "4")
+	check("Host: linux-box\nMax jobs: 4\nDefault: true", "builders", "show", "linux-builder")
+	check("", "builders", "set", "linux-builder", "--fallback", "mac-builder")
+	check("Max jobs: 4\nDefault: true\nFallback: mac-builder", "builders", "show", "linux-builder")
+	check("Default: false\nFallback: linux-builder", "builders", "show", "mac-builder")
+	check("", "builders", "set", "linux-builder", "--max-jobs", "auto")
+	check("Host: linux-box\nMax jobs: auto\nDefault: true\nFallback: mac-builder", "builders", "show", "linux-builder")
+	if _, err := run(path, "builders", "remove", "mac-builder"); err == nil {
 		t.Fatal("removed a builder in use as a fallback")
 	}
-	check("", "builders", "set", "rake", "--fallback=")
-	check("", "builders", "default", "aegis")
-	check("* aegis", "builders", "list")
-	check("", "builders", "remove", "aegis")
+	check("", "builders", "set", "linux-builder", "--fallback=")
+	check("", "builders", "default", "mac-builder")
+	check("* mac-builder", "builders", "list")
+	check("", "builders", "remove", "mac-builder")
 	if _, err := run(path, "doctor"); err == nil || !strings.Contains(err.Error(), "no default") {
 		t.Fatalf("expected no automatic fallback, got %v", err)
 	}
@@ -53,30 +53,55 @@ func TestBuilderLifecycle(t *testing.T) {
 
 func TestRejectInvalidChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if _, err := run(path, "builders", "add", "aegis"); err != nil {
+	if _, err := run(path, "builders", "add", "mac-builder"); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"add", "aegis", "--host", "other"},
+		{"add", "mac-builder", "--host", "other"},
 		{"add", "other", "--host=-oProxyCommand=bad"},
-		{"add", "other", "--host", "GT3RS.local"},
 		{"add", "other", "--max-jobs", "0"},
 		{"set", "unknown", "--max-jobs", "2"},
-		{"set", "aegis"},
-		{"set", "aegis", "--max-jobs", "0"},
-		{"set", "aegis", "--max-jobs", "-1"},
-		{"set", "aegis", "--max-jobs", "lots"},
-		{"set", "aegis", "--fallback", "unknown"},
-		{"set", "aegis", "--fallback", "aegis"},
-		{"add", "mirror", "--host", "aegis", "--fallback", "aegis"},
+		{"set", "mac-builder"},
+		{"set", "mac-builder", "--max-jobs", "0"},
+		{"set", "mac-builder", "--max-jobs", "-1"},
+		{"set", "mac-builder", "--max-jobs", "lots"},
+		{"set", "mac-builder", "--fallback", "unknown"},
+		{"set", "mac-builder", "--fallback", "mac-builder"},
+		{"add", "mirror", "--host", "mac-builder", "--fallback", "mac-builder"},
 		{"default", "unknown"},
 	} {
 		if _, err := run(path, append([]string{"builders"}, args...)...); err == nil {
 			t.Errorf("accepted %v", args)
 		}
 	}
-	if got, err := run(path, "builders", "list"); err != nil || got != "* aegis\taegis\n" {
+	if got, err := run(path, "builders", "list"); err != nil || got != "* mac-builder\tmac-builder\n" {
 		t.Fatalf("unexpected config: %q, %v", got, err)
+	}
+}
+
+func TestUserPolicy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "custom.toml")
+	if _, err := run(path, "builders", "add", "demo", "--host", "private.local"); err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(configDir, "nova", "policy.toml")
+	if err := os.MkdirAll(filepath.Dir(policy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policy, []byte(`excluded_hosts=["PRIVATE"]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, filepath.Join(dir, "new.toml")} {
+		if _, err := run(p, "builders", "add", "private"); err == nil || !strings.Contains(err.Error(), "excluded") {
+			t.Fatalf("policy ignored: %v", err)
+		}
 	}
 }
 
@@ -97,7 +122,7 @@ exec /bin/sh -c "$8"`,
 		}
 	}
 	t.Setenv("PATH", dir)
-	if _, err := run(path, "builders", "add", "rake", "--host", "linux-box"); err != nil {
+	if _, err := run(path, "builders", "add", "linux-builder", "--host", "linux-box"); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := run(path, "doctor"); err != nil || !strings.Contains(out, "Linux x86_64") {
@@ -106,7 +131,7 @@ exec /bin/sh -c "$8"`,
 	if err := os.Remove(filepath.Join(dir, "rsync")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := run(path, "builders", "test", "rake"); err == nil || !strings.Contains(out, "rsync missing") {
+	if out, err := run(path, "builders", "test", "linux-builder"); err == nil || !strings.Contains(out, "rsync missing") {
 		t.Fatalf("missing tool: %q, %v", out, err)
 	}
 }

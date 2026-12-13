@@ -12,8 +12,15 @@ import (
 )
 
 type Config struct {
+	Policy   Policy             `toml:"-"`
 	Default  string             `toml:"default_builder"`
 	Builders map[string]Builder `toml:"builders"`
+}
+
+// Policy is managed separately from mutable registrations. Never load it
+// from the project or a directory selected by --config.
+type Policy struct {
+	Excluded []string `toml:"excluded_hosts"`
 }
 
 type Builder struct {
@@ -32,18 +39,27 @@ func (b Builder) JobLimit() int {
 
 var alias = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
+func (p Policy) CheckHost(value string) error {
+	if !alias.MatchString(value) {
+		return fmt.Errorf("invalid builder name or SSH alias %q", value)
+	}
+	label, _, _ := strings.Cut(value, ".")
+	for _, blocked := range p.Excluded {
+		if strings.EqualFold(blocked, value) || strings.EqualFold(blocked, label) {
+			return fmt.Errorf("%q is excluded by user policy", value)
+		}
+	}
+	return nil
+}
+
 func (c Config) validate() error {
 	if _, ok := c.Builders[c.Default]; !ok && c.Default != "" {
 		return fmt.Errorf("unknown default builder %q", c.Default)
 	}
 	for name, b := range c.Builders {
 		for _, value := range []string{name, b.Host} {
-			if !alias.MatchString(value) {
-				return fmt.Errorf("invalid builder name or SSH alias %q", value)
-			}
-			label, _, _ := strings.Cut(value, ".")
-			if strings.EqualFold(label, "gt3rs") {
-				return fmt.Errorf("%q is excluded from the builder fleet", value)
+			if err := c.Policy.CheckHost(value); err != nil {
+				return err
 			}
 		}
 		if b.MaxJobs != nil && *b.MaxJobs < 1 {
@@ -64,17 +80,32 @@ func (c Config) validate() error {
 
 func Load(path string) (Config, error) {
 	c := Config{Builders: make(map[string]Builder)}
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return c, nil
-	}
+	dir, err := os.UserConfigDir()
 	if err != nil {
 		return c, err
 	}
-	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c); err != nil {
-		return c, fmt.Errorf("parse %s: %w", path, err)
+	policy := filepath.Join(dir, "nova", "policy.toml")
+	if err := decode(policy, &c.Policy); err != nil {
+		return c, err
+	}
+	if err := decode(path, &c); err != nil {
+		return c, err
 	}
 	return c, c.validate()
+}
+
+func decode(path string, dst any) error {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(dst); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	return nil
 }
 
 func (c Config) Save(path string) error {

@@ -50,14 +50,14 @@ func TestJSONBuild(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostics)
 	r := &build.Run{
-		Started: time.Now(), Builder: "aegis", Argv: []string{"make", "two words", "", "--json"},
+		Started: time.Now(), Builder: "mac-builder", Argv: []string{"make", "two words", "", "--json"},
 		Root: "/local/tree", RemoteRoot: "/builder/tree", Dir: "apps/cli", Workspace: "workspace-a", MaxJobs: 3,
 	}
 	opts := runOptions{json: true}
 	err := opts.observe(cmd, r, func(streams remote.Streams) error {
 		for _, phase := range []string{build.Queued, build.Syncing, build.Running} {
 			if phase == build.Syncing {
-				r.Builder = "rake"
+				r.Builder = "linux-builder"
 			}
 			if err := r.Enter(phase); err != nil {
 				return err
@@ -96,7 +96,7 @@ func TestJSONBuild(t *testing.T) {
 		case "phase":
 			phases = append(phases, event["phase"].(string))
 		case "workspace":
-			if event["builder"] != "rake" {
+			if event["builder"] != "linux-builder" {
 				t.Fatalf("wrong assigned builder: %v", event)
 			}
 			root, remoteRoot = event["local_root"].(string), event["remote_root"].(string)
@@ -137,7 +137,7 @@ func TestJSONBuild(t *testing.T) {
 	saved, err := store.Get(r.ID)
 	last := events[len(events)-1]
 	times := last["timings_ns"].(map[string]any)
-	if err != nil || saved.Builder != "rake" || last["builder"] != saved.Builder ||
+	if err != nil || saved.Builder != "linux-builder" || last["builder"] != saved.Builder ||
 		last["build_id"] != fmt.Sprint(saved.ID) || last["status"] != "succeeded" || last["exit_code"] != 0.0 ||
 		times["execution"] != float64(saved.Execution) || times["total"] != float64(saved.Total) ||
 		last["download"].(map[string]any)["bytes"] != 512.0 {
@@ -192,19 +192,19 @@ func TestJSONFlags(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Chdir(t.TempDir())
 	config := filepath.Join(home, "config.toml")
-	if _, err := run(config, "builders", "add", "aegis"); err != nil {
+	if _, err := run(config, "builders", "add", "mac-builder"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run(config, "builders", "add", "rake", "--fallback", "aegis"); err != nil {
+	if _, err := run(config, "builders", "add", "linux-builder", "--fallback", "mac-builder"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		builder string
 		args    []string
 	}{
-		{"rake", []string{"run", "--prefer", "rake", "--json", "--artifact", "../outside", "--"}},
-		{"rake", []string{"--prefer", "rake", "--json", "--artifact", "../outside"}},
-		{"aegis", []string{"--json", "--artifact", "../outside"}},
+		{"linux-builder", []string{"run", "--prefer", "linux-builder", "--json", "--artifact", "../outside", "--"}},
+		{"linux-builder", []string{"--prefer", "linux-builder", "--json", "--artifact", "../outside"}},
+		{"mac-builder", []string{"--json", "--artifact", "../outside"}},
 	} {
 		out, err := run(config, append(tc.args, "make", "two words", "", "--json", "--prefer", "other")...)
 		events := readEvents(t, out)
