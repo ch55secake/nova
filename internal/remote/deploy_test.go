@@ -35,7 +35,7 @@ exec /bin/sh -c "$*"
 }
 
 const greeting = `#!/bin/sh
-echo '{"protocol":6,"platform":"linux/amd64"}'
+echo '{"protocol":7,"platform":"linux/amd64"}'
 `
 
 func TestWorkerLifecycle(t *testing.T) {
@@ -76,7 +76,7 @@ func TestTruncatedUpload(t *testing.T) {
 
 func TestRejectIncompatibleWorker(t *testing.T) {
 	client := localSSH(t)
-	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":6`, `"protocol":5`, 1)} {
+	for _, script := range []string{greeting, strings.Replace(greeting, `"protocol":7`, `"protocol":6`, 1)} {
 		platform := "linux/amd64"
 		if script == greeting {
 			platform = "darwin/arm64"

@@ -23,6 +23,8 @@ type Manifest struct {
 	Git   bool     `json:"git"`
 	Head  string   `json:"head,omitempty"`
 	Files []string `json:"-"` // sent only after choosing a builder
+	Index *string  `json:"-"` // nil uses HEAD; empty means an empty index
+	Blobs []string `json:"-"` // staged objects absent from the HEAD transfer
 }
 
 func (m Manifest) Path() string {
@@ -87,10 +89,11 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 		// Read the revision and working state together without refreshing
 		// the index on disk or walking the upstream commit history.
 		status, err := git(ctx, root, "--no-optional-locks", "status", "--porcelain=v2", "-z",
-			"--branch", "--no-ahead-behind", "--untracked-files=normal", "--", ".")
+			"--branch", "--no-ahead-behind", "--no-renames", "--untracked-files=normal", "--", ".")
 		if err != nil {
 			return nil, err
 		}
+		staged := false
 		for record := range strings.SplitSeq(status, "\x00") {
 			if head, ok := strings.CutPrefix(record, "# branch.oid "); ok && head != "(initial)" {
 				m.Head = head
@@ -100,7 +103,17 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 			}
 			if record != "" && !strings.HasPrefix(record, "# ") {
 				project.Dirty = true
-				break
+				// Porcelain v2: X in "1 XY" is the index status. A
+				// rename is reported as a deletion and an addition.
+				if strings.HasPrefix(record, "u ") || (strings.HasPrefix(record, "1 ") && record[2] != '.') {
+					staged = true
+					break
+				}
+			}
+		}
+		if _, err := os.Stat(filepath.Join(root, ".git")); staged || os.IsNotExist(err) {
+			if err := m.snapshotIndex(ctx, root, project.Sync.Exclude); err != nil {
+				return nil, err
 			}
 		}
 		paths, err := git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
@@ -166,8 +179,33 @@ func git(ctx context.Context, root string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
+func exclusionPatterns(exclude []string) []string {
+	return append([]string{".git", ".nova", ".nova-artifacts-*/", ".ssh", ".DS_Store", ".env", ".env.*", "target/", "node_modules/"}, exclude...)
+}
+
+func excluded(path string, dir bool, patterns []string) (bool, error) {
+	for _, pattern := range patterns {
+		if strings.HasSuffix(pattern, "/") && !dir {
+			continue
+		}
+		pattern = strings.TrimSuffix(pattern, "/")
+		name := filepath.Base(path)
+		if strings.Contains(pattern, "/") {
+			name = path
+		}
+		matched, err := filepath.Match(strings.TrimPrefix(pattern, "/"), name)
+		if err != nil {
+			return false, fmt.Errorf("invalid sync.exclude pattern %q: %w", pattern, err)
+		}
+		if matched {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func files(ctx context.Context, root string, listed map[string]bool, exclude []string) ([]string, error) {
-	patterns := append([]string{".git", ".nova", ".nova-artifacts-*/", ".ssh", ".DS_Store", ".env", ".env.*", "target/", "node_modules/"}, exclude...)
+	patterns := exclusionPatterns(exclude)
 	var paths []string
 	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path == "." {
@@ -176,25 +214,11 @@ func files(ctx context.Context, root string, listed map[string]bool, exclude []s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		skip := listed != nil && !listed[path]
-		for _, pattern := range patterns {
-			if strings.HasSuffix(pattern, "/") && !entry.IsDir() {
-				continue
-			}
-			pattern = strings.TrimSuffix(pattern, "/")
-			name := entry.Name()
-			if strings.Contains(pattern, "/") {
-				name = path
-			}
-			matched, err := filepath.Match(strings.TrimPrefix(pattern, "/"), name)
-			if err != nil {
-				return fmt.Errorf("invalid sync.exclude pattern %q: %w", pattern, err)
-			}
-			if matched {
-				skip = true
-				break
-			}
+		skip, err := excluded(path, entry.IsDir(), patterns)
+		if err != nil {
+			return err
 		}
+		skip = skip || (listed != nil && !listed[path])
 		if skip && entry.IsDir() {
 			return fs.SkipDir
 		}

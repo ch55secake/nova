@@ -113,15 +113,25 @@ func prepare(ctx context.Context, root string, src workspace.Manifest) (Ready, e
 
 // Update HEAD and the index without checking out any tracked file over the
 // local working-tree contents supplied by rsync.
-func setHead(ctx context.Context, root, head string) error {
+func setHead(ctx context.Context, root, head string, index *string) error {
 	if head == "" {
 		if err := git(ctx, root, "symbolic-ref", "HEAD", "refs/heads/nova-unborn"); err != nil {
 			return err
 		}
-		return git(ctx, root, "read-tree", "--empty")
-	}
-	if err := git(ctx, root, "update-ref", "--no-deref", "HEAD", head); err != nil {
+	} else if err := git(ctx, root, "update-ref", "--no-deref", "HEAD", head); err != nil {
 		return err
 	}
-	return git(ctx, root, "read-tree", "--reset", head)
+	if index == nil && head != "" {
+		return git(ctx, root, "read-tree", "--reset", head)
+	}
+	if err := git(ctx, root, "read-tree", "--empty"); err != nil || index == nil || *index == "" {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", "update-index", "-z", "--index-info")
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(*index)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("restore Git index: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

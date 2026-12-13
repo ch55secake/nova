@@ -16,7 +16,7 @@ const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
 
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
-	if err := s.enc.Encode(worker.Prepare{Files: req.Source.Files}); err != nil {
+	if err := s.enc.Encode(worker.Prepare{Files: req.Source.Files, Index: req.Source.Index}); err != nil {
 		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
 	}
 	var ready worker.Ready
@@ -46,6 +46,11 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 			return fmt.Errorf("transfer Git objects to %s: %w", s.Host, err)
 		}
 	}
+	if len(req.Source.Blobs) > 0 {
+		if err := s.sendBlobs(ctx, run.Root); err != nil {
+			return err
+		}
+	}
 	// macOS openrsync follows symlinks when reading --files-from and fails
 	// on dangling targets. Pass relative paths directly in bounded batches.
 	// -c catches same-size edits within one timestamp tick.
@@ -65,6 +70,35 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	}
 	if err := s.enc.Encode(worker.Start{Synced: true}); err != nil {
 		return fmt.Errorf("start command on %s: %w", s.Host, err)
+	}
+	return nil
+}
+
+// Stream staged blobs directly to the reserved replica. They need not match
+// the working files, and may be too large to buffer in the JSON protocol.
+func (s *session) sendBlobs(ctx context.Context, root string) error {
+	src := s.req.Source
+	pack := exec.CommandContext(ctx, "git", "pack-objects", "--stdout", "--quiet")
+	pack.Dir = root
+	pack.Stdin = strings.NewReader(strings.Join(src.Blobs, "\n") + "\n")
+	pack.Stderr = s.Stderr
+	pipe, err := pack.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := pack.Start(); err != nil {
+		return fmt.Errorf("pack staged Git objects: %w", err)
+	}
+	unpack := s.Command(ctx, "git -C "+src.Path()+" unpack-objects -q")
+	unpack.Stdin = pipe
+	err = unpack.Run()
+	_ = pipe.Close()
+	packErr := pack.Wait()
+	if err != nil {
+		return fmt.Errorf("transfer staged Git objects to %s: %w", s.Host, err)
+	}
+	if packErr != nil {
+		return fmt.Errorf("pack staged Git objects: %w", packErr)
 	}
 	return nil
 }

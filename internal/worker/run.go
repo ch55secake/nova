@@ -77,6 +77,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return nil
 	case inventory := <-selected:
 		req.Source.Files = inventory.Files
+		req.Source.Index = inventory.Index
 	}
 	req.Source = req.Source.Replica(r.replica)
 	root := filepath.Join(home, req.Source.Path())
@@ -95,7 +96,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	case <-synced:
 	}
 	if req.Source.Git {
-		if err := setHead(ctx, root, req.Source.Head); err != nil {
+		if err := setHead(ctx, root, req.Source.Head, req.Source.Index); err != nil {
 			return fmt.Errorf("set workspace revision: %w", err)
 		}
 	}

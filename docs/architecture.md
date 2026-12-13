@@ -83,10 +83,16 @@ Its index is independent of the builder slot. The client and worker both
 derive the transfer path from the worktree ID and replica index.
 
 For Git projects, transfer missing objects directly from the local repository
-to `refs/nova/source` in the workspace repository. Set its detached HEAD and
-index to the local revision without checking out over the synced files. Never copy the
+to `refs/nova/source` in the workspace repository. Set its detached HEAD to
+the local revision without checking out over the synced files. Never copy the
 local `.git` directory or a linked worktree's `.git` pointer. Caelum's macOS
 packager uses both `git rev-parse --show-toplevel` and `git rev-parse HEAD`.
+
+Use the revision as the index for an unstaged repository root. For staged
+changes or a nested project root, send filtered `git ls-files --stage -z`
+entries to the selected worker. Stream staged blobs in a Git pack to its
+reserved replica. Rebuild the index with `git update-index --index-info`
+after sync, including when the local index has been emptied.
 
 Use incremental rsync to overlay tracked working files and non-ignored
 untracked files. If a file has both staged and unstaged edits, build its
@@ -96,7 +102,7 @@ remote Git metadata or generated caches. The worker records a source manifest
 outside `src/` before each upload so the next run can reconcile even a partial
 transfer. It starts the command only after the client confirms successful sync.
 Plain directories skip Git preparation.
-Exact staging state, submodules and Git LFS handling are outside the first MVP.
+Index flags such as intent-to-add, submodules and Git LFS handling are outside the first MVP.
 
 Keep Rust `target/` and installed project dependencies local to each remote
 worktree. Let Cargo and Go share their normal per-user download caches and
