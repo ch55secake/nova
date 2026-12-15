@@ -1,5 +1,32 @@
 # Configuring Nova
 
+## Automatic routing in Git worktrees
+
+Run `nova routing enable` once anywhere in a checkout to opt this user into
+automatic routing across existing and future linked worktrees, including
+detached checkouts. This is a preference for integrations: it does not install
+shell hooks or change explicit `nova run` commands.
+
+```sh
+nova routing status              # effective decision and source
+nova routing disable --worktree  # keep just this checkout local
+nova routing enable --worktree   # remove that override
+nova routing disable             # revoke the shared repository opt-in
+```
+
+Integrations can use `nova routing status --quiet` from the command's working
+directory. It succeeds only when routing is enabled. A worktree opt-out wins
+over a root `nova.toml`, which wins over repository opt-in. Otherwise routing
+is disabled. Revoking the shared preference leaves `nova.toml` effective.
+
+Nova stores user preferences under `~/.nova/routing/`, keyed by the canonical
+Git common directory for the repository and the private Git directory for a
+worktree override. Nested repositories and separate clones are independent.
+Moving the repository may require a new opt-in. Only the routing decision is
+shared: a checkout without `nova.toml` uses Nova's default sync rules and no
+configured artifacts. It does not inherit another branch's exclusions,
+requirements, cache settings or output paths.
+
 ## SSH and builder selection
 
 Nova uses your OpenSSH configuration for usernames, keys, ports and jump
