@@ -208,6 +208,7 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
 			}
 			run.ExitCode, run.Execution = &event.Code, event.Execution
+			run.CacheHit = event.CacheHit
 			run.Bench = event.Bench
 			if event.Type == "artifact_error" {
 				if err := run.Enter(build.Retrieving); err != nil {

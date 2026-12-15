@@ -57,6 +57,7 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
+	CacheHit  *bool            `json:"artifact_cache_hit,omitempty"`
 	Bench     *build.Benchmark `json:"bench,omitempty"`
 	Type      string           `json:"type"`
 	Data      []byte           `json:"data,omitempty"`

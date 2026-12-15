@@ -356,6 +356,39 @@ Nova serializes retrieval into the same local project. If two builds return
 the same file, the last installation wins. Use separate worktrees or distinct
 output paths to keep both results.
 
+## Agent sessions
+
+```sh
+nova sessions                         # recent activity by session and worktree
+nova sessions --live                   # active builds, refreshed every second
+nova stats --sessions --project app    # aggregate outcomes and timings
+nova history show 42                   # session fingerprint for a build
+```
+
+Nova groups observations by a short hash of the OpenCode session or Codex
+thread ID, independent of the checkout. The original identifier is not saved.
+Earlier builds and commands without an agent ID appear as `unknown`. This is
+an activity view, not a list of open tabs. Idle sessions and commands that
+bypass Nova are invisible.
+
+`sessions` keeps the latest remote build and local decision per session and
+worktree, plus concurrent builds in the selected window. `--live` shows
+only active builds and prints a single snapshot when redirected. Live phase
+times are estimates. Readers do not modify the history database. A dead
+client appears as `interrupted`, not active.
+
+Agent shims record `local` for a local tool decision and `skipped` for a
+build observed outside an opted-in worktree. These are routing decisions,
+not successful executions. Only the tool name, worktree, timestamp, decision
+and session fingerprint are recorded for local routes. No shell history,
+prompts, local arguments or output are collected.
+
+Both views default to 100 matching observations. Use `-n` to change the
+window. Builder and exact-command filters exclude local decisions. Session
+statistics use successful builds for median queue and execution times.
+Artifact cache hits count only measured `--artifact-cache` lookups, never
+inferred compiler cache hits or fast builds.
+
 ## Local build history
 
 ```sh

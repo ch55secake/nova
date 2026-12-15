@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
@@ -34,10 +35,13 @@ func Dispatch(ctx context.Context, argv []string) ([]string, error) {
 		return argv[1:], nil
 	}
 	args := append([]string{tool}, argv[1:]...)
-	if os.Getenv("OPENCODE_SESSION_ID") != "" || os.Getenv("CODEX_THREAD_ID") != "" {
-		if d := Classify(args); d.Remote {
-			r, err := workspace.DiscoverRouting(ctx, ".")
-			if err == nil {
+	if session := history.SessionID(); session != "" {
+		d := Classify(args)
+		root, _ := os.Getwd()
+		status := "local"
+		if r, err := workspace.DiscoverRouting(ctx, "."); err == nil {
+			root = r.Root
+			if d.Remote {
 				enabled, _, err := r.Status()
 				if err != nil {
 					return nil, err
@@ -45,8 +49,13 @@ func Dispatch(ctx context.Context, argv []string) ([]string, error) {
 				if enabled {
 					return remoteArgs(d, args)
 				}
+				status = "skipped"
 			}
+		} else if d.Remote {
+			status = "skipped"
 		}
+		// Monitoring must not change a local tool's output or exit status.
+		_ = history.RecordLocal(session, root, tool, status)
 	}
 	exe, err := exec.LookPath(tool)
 	if err != nil {

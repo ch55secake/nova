@@ -232,7 +232,7 @@ func New(version string) *cobra.Command {
 	}
 	run.Flags().SetInterspersed(false)
 	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand())
-	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), benchCommand(resolve, &c))
+	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), sessionsCommand(&selected), benchCommand(resolve, &c))
 	for _, cmd := range []*cobra.Command{root, run} {
 		cmd.Flags().StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
 		cmd.Flags().StringArrayVar(&opts.tools, "requires", nil, "required builder PATH tool (repeatable)")

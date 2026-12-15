@@ -40,6 +40,8 @@ For automatic routing in OpenCode and Codex Zsh sessions, run
 `nova integrate agents`. A root `nova.toml` opts in a checkout. Use
 `nova routing enable` to include all linked worktrees.
 [Agent setup and removal](docs/configuration.md#agent-integration).
+Use `nova sessions --live` to follow active builds or `nova stats --sessions`
+to compare [observed session activity](docs/configuration.md#agent-sessions).
 
 ## Examples
 

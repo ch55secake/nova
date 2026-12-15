@@ -82,6 +82,15 @@ const schema = `
 	CREATE INDEX IF NOT EXISTS by_project ON builds(project, id);
 	CREATE INDEX IF NOT EXISTS by_builder ON builds(builder, id);
 	CREATE INDEX IF NOT EXISTS active ON builds(pid) WHERE pid IS NOT NULL;
+	CREATE TABLE IF NOT EXISTS build_sessions (
+		build_id INTEGER PRIMARY KEY, session TEXT NOT NULL, cache_hit INTEGER
+	);
+	CREATE TABLE IF NOT EXISTS local_routes (
+		id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, session TEXT NOT NULL,
+		root TEXT NOT NULL, project TEXT NOT NULL, tool TEXT NOT NULL, status TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS recent_routes ON local_routes(started_ns);
+	CREATE INDEX IF NOT EXISTS recent_builds ON builds(started_ns);
 `
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -145,7 +154,7 @@ const columns = `id, started_ns, pid, project, root, dir, workspace, builder, pl
 	queue_ns, sync_ns, execution_ns, retrieval_ns, total_ns,
 	upload_files, upload_bytes, download_files, download_bytes, artifacts`
 
-// Save uses short autocommit writes; no database lock spans a network call.
+// Save uses short writes; no database lock spans a network call.
 func (s *Store) Save(r *build.Run) error {
 	var pid any
 	switch r.Status {
@@ -164,7 +173,12 @@ func (s *Store) Save(r *build.Run) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.db.Exec(`INSERT OR REPLACE INTO builds (`+columns+`)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.Exec(`INSERT OR REPLACE INTO builds (`+columns+`)
 		VALUES (NULLIF(?,0),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.Started.UnixNano(), pid, r.Project, r.Root, r.Dir, r.Workspace, r.Builder, r.Platform,
 		r.Branch, r.Head, r.Dirty, string(argv), r.Status, r.FailedPhase, r.ExitCode,
@@ -173,10 +187,23 @@ func (s *Store) Save(r *build.Run) error {
 	if err != nil {
 		return err
 	}
-	if r.ID == 0 {
-		r.ID, err = result.LastInsertId()
+	id := r.ID
+	if id == 0 {
+		id, err = result.LastInsertId()
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	if r.Session != "" || r.CacheHit != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.ID = id
+	return nil
 }
 
 type Filter struct {
@@ -225,6 +252,12 @@ func (s *Store) Get(id int64) (build.Run, error) {
 	r, err := scan(s.db.QueryRow(`SELECT `+columns+` FROM builds WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, fmt.Errorf("build %d not found", id)
+	}
+	if err == nil {
+		err = s.db.QueryRow(`SELECT session, cache_hit FROM build_sessions WHERE build_id=?`, id).Scan(&r.Session, &r.CacheHit)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
 	}
 	return r, err
 }

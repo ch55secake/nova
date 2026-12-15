@@ -134,6 +134,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 // Save each transition before publishing it so an event's build ID can be
 // looked up immediately, even while the command is still running.
 func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(remote.Streams) error) error {
+	run.Session = history.SessionID()
 	streams := remote.Streams{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
 	var events *eventStream
 	if opts.json {
