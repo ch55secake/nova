@@ -53,6 +53,15 @@ func Observations(f Filter, live bool) ([]Observation, error) {
 	if f.Limit < 1 {
 		return nil, fmt.Errorf("--limit must be positive")
 	}
+	db, err := openReader()
+	if err != nil || db == nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	return observations(db, f, live)
+}
+
+func openReader() (*sql.DB, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -64,11 +73,25 @@ func Observations(f Filter, live bool) ([]Observation, error) {
 		return nil, err
 	}
 	u := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=busy_timeout(1000)")
-	if err != nil {
-		return nil, err
+	return sql.Open("sqlite", u.String()+"?mode=ro&_pragma=busy_timeout(1000)")
+}
+
+// LastPlatform is a hint, not a capability check. A registration can change
+// machines or be reused after a previous build.
+func LastPlatform(builder string) string {
+	db, err := openReader()
+	if err != nil || db == nil {
+		return ""
 	}
 	defer func() { _ = db.Close() }()
+	var platform string
+	if err := db.QueryRow(`SELECT platform FROM builds WHERE builder=? AND platform<>'' ORDER BY id DESC LIMIT 1`, builder).Scan(&platform); err != nil {
+		return ""
+	}
+	return platform
+}
+
+func observations(db *sql.DB, f Filter, live bool) ([]Observation, error) {
 	var tables int
 	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('builds','build_sessions','local_routes')`).Scan(&tables); err != nil {
 		return nil, err

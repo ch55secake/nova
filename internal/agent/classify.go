@@ -20,9 +20,27 @@ type Decision struct {
 }
 
 func Classify(argv []string) Decision {
-	var d Decision
+	d, _ := classify(argv)
+	return d
+}
+
+// Only include recognized tool names and fixed reasons in the explanation.
+// Never echo arbitrary command arguments, assignments or script contents.
+type matchResult struct {
+	Decision
+	rule string
+}
+
+func classify(argv []string) (Decision, string) {
+	var d matchResult
+	if len(argv) == 0 || !slices.Contains(tools, argv[0]) {
+		return Decision{}, "no agent shim for this executable"
+	}
 	if !d.match(argv) {
-		return Decision{}
+		if slices.Contains(tools, d.rule) {
+			d.rule += ": no matching build action"
+		}
+		return Decision{}, d.rule
 	}
 	d.Remote = true
 	for _, arg := range argv[1:] {
@@ -33,7 +51,7 @@ func Classify(argv []string) Decision {
 			d.Compact = false
 		}
 	}
-	return d
+	return d.Decision, d.rule + " rule"
 }
 
 func oneOf(s, words string) bool {
@@ -109,22 +127,33 @@ func actionArgs(tool string, args []string) []string {
 	return args
 }
 
-func (d *Decision) match(argv []string) bool {
+func (d *matchResult) match(argv []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
 	tool, args := argv[0], argv[1:]
+	if !slices.Contains(tools, tool) {
+		d.rule = "unrecognized nested command"
+		return false
+	}
+	d.rule = tool
 	for _, arg := range args {
 		if arg == "--" && oneOf(tool, "go cargo") {
 			break
 		}
 		if localOption(tool, arg) {
+			flag, _, _ := strings.Cut(arg, "=")
+			d.rule = tool + " local-only option " + flag
 			return false
 		}
 	}
 	switch tool {
 	case "rustc":
-		return d.rustc(args)
+		if !d.rustc(args) {
+			d.rule = "rustc query, compiler child or unsupported input/output"
+			return false
+		}
+		return true
 	case "cmake":
 		return len(args) > 0 && args[0] == "--build"
 	case "python", "python3":
@@ -151,6 +180,10 @@ func (d *Decision) match(argv []string) bool {
 		return oneOf(tool, "make gmake ninja just task")
 	}
 	action, rest := args[0], args[1:]
+	// Show only fixed action names, never custom targets or option values.
+	if oneOf(action, "all app build check cli lint test tests vet bench clippy nextest fmt format dev previews watch run install ci") {
+		d.rule = tool + " " + action
+	}
 	switch tool {
 	case "make", "gmake", "ninja", "just", "task":
 		d.Compact = oneOf(tool, "make gmake") && oneOf(action, "app build check cli lint test")
@@ -160,6 +193,7 @@ func (d *Decision) match(argv []string) bool {
 				continue
 			}
 			if !oneOf(goal, "all app cli docs workers specs structure") && !task(goal) {
+				d.rule = tool + ": local-only or unrecognized target"
 				return false
 			}
 			build = true
@@ -183,9 +217,12 @@ func (d *Decision) match(argv []string) bool {
 			action == "tool" && len(rest) > 0 && oneOf(rest[0], "vet staticcheck golangci-lint") ||
 			action == "run" && len(rest) > 1 && strings.SplitN(filepath.Base(rest[0]), "@", 2)[0] == "golangci-lint" && rest[1] == "run"
 	case "cargo":
+		if action == "fmt" && !slices.Contains(rest, "--check") {
+			d.rule = "cargo fmt edits files; use --check for a read-only check"
+			return false
+		}
 		d.Compact = oneOf(action, "b build c check t test clippy") || action == "nextest" && len(rest) > 0 && rest[0] == "run"
-		return d.Compact || oneOf(action, "bench doc rustc rustdoc audit deny llvm-cov tarpaulin") ||
-			action == "fmt" && slices.Contains(rest, "--check")
+		return d.Compact || oneOf(action, "bench doc rustc rustdoc audit deny llvm-cov tarpaulin fmt")
 	case "rustup":
 		return action == "run" && len(rest) > 1 && d.match(rest[1:])
 	case "swift", "spock":

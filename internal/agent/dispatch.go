@@ -36,26 +36,19 @@ func Dispatch(ctx context.Context, argv []string) ([]string, error) {
 	}
 	args := append([]string{tool}, argv[1:]...)
 	if session := history.SessionID(); session != "" {
-		d := Classify(args)
-		root, _ := os.Getwd()
+		plan, err := Plan(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		if plan.Remote {
+			return remoteArgs(plan.Decision, args), nil
+		}
 		status := "local"
-		if r, err := workspace.DiscoverRouting(ctx, "."); err == nil {
-			root = r.Root
-			if d.Remote {
-				enabled, _, err := r.Status()
-				if err != nil {
-					return nil, err
-				}
-				if enabled {
-					return remoteArgs(d, args)
-				}
-				status = "skipped"
-			}
-		} else if d.Remote {
+		if plan.Skipped {
 			status = "skipped"
 		}
 		// Monitoring must not change a local tool's output or exit status.
-		_ = history.RecordLocal(session, root, tool, status)
+		_ = history.RecordLocal(session, plan.Root, tool, status)
 	}
 	exe, err := exec.LookPath(tool)
 	if err != nil {
@@ -80,21 +73,48 @@ func sameExecutable(path string) bool {
 	return err == nil && os.SameFile(a, b)
 }
 
-func remoteArgs(d Decision, args []string) ([]string, error) {
+type RoutingPlan struct {
+	Decision
+	Root, Source, Rule string
+	Skipped            bool
+}
+
+// Plan is shared by actual agent dispatch and offline explanations. It never
+// records history, invokes a workload or inspects the source inventory.
+func Plan(ctx context.Context, args []string) (RoutingPlan, error) {
+	d, rule := classify(args)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return RoutingPlan{}, err
+	}
+	p := RoutingPlan{Decision: d, Root: cwd, Source: "no Git worktree detected", Rule: rule}
+	enabled := false
+	if r, err := workspace.DiscoverRouting(ctx, cwd); err == nil {
+		p.Root = r.Root
+		enabled, p.Source, err = r.Status()
+		if err != nil && d.Remote {
+			return p, err
+		}
+	}
+	if !enabled {
+		p.Skipped = d.Remote
+		p.Decision = Decision{}
+	} else if d.Artifact != "" {
+		p.Artifact, err = workspace.RelativeOutput(cwd, d.Artifact)
+		if err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+func remoteArgs(d Decision, args []string) []string {
 	out := []string{"run"}
 	if d.Compact {
 		out = append(out, "--compact")
 	}
 	if d.Artifact != "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		relative, err := workspace.RelativeOutput(cwd, d.Artifact)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, "--artifact", relative)
+		out = append(out, "--artifact", d.Artifact)
 	}
-	return append(append(out, "--"), args...), nil
+	return append(append(out, "--"), args...)
 }

@@ -85,24 +85,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
 		run.Workspace = project.Source.ID
-		if cmd.Flags().Changed("sccache") {
-			project.Source.Sccache, _ = cmd.Flags().GetBool("sccache")
-		}
-		if run.Bench != nil {
-			project.Source.Sccache = false
-		}
+		project.Source.Sccache = run.Bench == nil && useSccache(cmd, project)
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
-		outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)
-		if err != nil {
-			return err
-		}
-		if opts.cacheProbe != "" {
-			if len(outputs) != 1 {
-				return fmt.Errorf("--artifact-cache requires exactly one file artifact")
-			}
-			project.Source.CacheProbe = opts.cacheProbe
-		}
-		requirements, err := project.Requirements.With(opts.platform, opts.tools)
+		outputs, requirements, err := opts.workload(project, argv)
 		if err != nil {
 			return err
 		}
@@ -112,8 +97,8 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			}
 			client := connect(builder)
 			var fallback *remote.Fallback
-			if builder.Fallback != "" && len(outputs) == 0 {
-				fallback = &remote.Fallback{Name: builder.Fallback, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
+			if name := fallbackName(builder, outputs); name != "" {
+				fallback = &remote.Fallback{Name: name, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
 			}
 			code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
 			if err != nil {
@@ -129,6 +114,39 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		return execute(builder)
 	})
+}
+
+func useSccache(cmd *cobra.Command, project *workspace.Project) bool {
+	if cmd.Flags().Changed("sccache") {
+		value, _ := cmd.Flags().GetBool("sccache")
+		return value
+	}
+	return project.Source.Sccache
+}
+
+func fallbackName(builder config.Builder, outputs []string) string {
+	if len(outputs) > 0 {
+		return ""
+	}
+	return builder.Fallback
+}
+
+func (opts runOptions) workload(project *workspace.Project, argv []string) ([]string, workspace.Requirements, error) {
+	outputs, err := project.Outputs(argv, opts.artifacts, opts.noArtifacts)
+	if err != nil {
+		return nil, workspace.Requirements{}, err
+	}
+	if opts.cacheProbe != "" {
+		if len(outputs) != 1 {
+			return nil, workspace.Requirements{}, fmt.Errorf("--artifact-cache requires exactly one file artifact")
+		}
+		project.Source.CacheProbe = opts.cacheProbe
+	}
+	req, err := project.Requirements.With(opts.platform, opts.tools)
+	if err == nil {
+		err = remote.ValidateRequirements(req)
+	}
+	return outputs, req, err
 }
 
 // Save each transition before publishing it so an event's build ID can be

@@ -77,7 +77,9 @@ type Project struct {
 	}
 }
 
-func Scan(ctx context.Context, cwd string) (*Project, error) {
+// Inspect reads only the project configuration, without inventorying files
+// or snapshotting the Git index.
+func Inspect(cwd string) (*Project, error) {
 	cwd, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		return nil, err
@@ -100,11 +102,20 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.Git = isGit
+	return project, nil
+}
+
+func Scan(ctx context.Context, cwd string) (*Project, error) {
+	project, err := Inspect(cwd)
+	if err != nil {
+		return nil, err
+	}
+	root, m := project.Root, &project.Source
 	host, err := os.Hostname()
 	if err != nil {
 		return nil, err
 	}
-	m.Git = isGit
 	var listed map[string]bool
 	repository := root
 	if m.Git {

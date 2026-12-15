@@ -42,6 +42,8 @@ For automatic routing in OpenCode and Codex Zsh sessions, run
 [Agent setup and removal](docs/configuration.md#agent-integration).
 Use `nova sessions --live` to follow active builds or `nova stats --sessions`
 to compare [observed session activity](docs/configuration.md#agent-sessions).
+Run `nova explain -- cargo test` to [inspect routing](docs/configuration.md#explain-routing)
+without contacting a builder.
 
 ## Examples
 

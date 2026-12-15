@@ -65,6 +65,33 @@ and source `/absolute/dedicated/dir/init.zsh` from `.zshenv`. Pass the same
 file. When migrating, remove old build wrappers, PATH hooks and tool symlinks
 from the previous integration first. Keep SSH and provider policy separate.
 
+## Explain routing
+
+```sh
+nova explain -- nix develop -c make check
+nova explain -- cargo fmt
+nova explain --run -- ./scripts/verify.sh
+nova explain --prefer linux-builder --requires go -- go test ./...
+nova explain --provision sandbox -- make build
+```
+
+By default `explain` simulates a command reaching the agent shims in the
+current directory, even from an interactive terminal. It shows the worktree
+preference, matching rule, output mode and artifact selection. It does not
+check whether a particular shell actually loaded the integration. Use
+`nova integrate status` to inspect the installation.
+
+`--run` or a run override before `--` (such as `-b`, `--prefer`, `--compact`
+or `--artifact`) models an explicit `nova run`, bypassing automatic command
+classification and inferred outputs. Put tool arguments after `--`.
+
+Only the primary and its direct fallback are candidates. A pin or artifact
+retrieval prevents fallback. Last-seen platforms come from local history;
+they may have changed. Nova cannot verify current capabilities, connectivity
+or slots offline. It reads configuration and Git paths without scanning
+sources, recording a build, probing SSH, running commands or invoking hooks.
+It omits workload arguments, cache probe scripts and provider command arrays.
+
 ## SSH and builder selection
 
 Nova uses your OpenSSH configuration for usernames, keys, ports and jump

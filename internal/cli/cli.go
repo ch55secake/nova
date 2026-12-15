@@ -231,16 +231,19 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
-	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand())
+	explain := explainCommand(resolve, &c, &opts)
+	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand(), explain)
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), sessionsCommand(&selected), benchCommand(resolve, &c))
-	for _, cmd := range []*cobra.Command{root, run} {
+	for _, cmd := range []*cobra.Command{root, run, explain} {
 		cmd.Flags().StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
 		cmd.Flags().StringArrayVar(&opts.tools, "requires", nil, "required builder PATH tool (repeatable)")
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.Flags().StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer", "provision")
 		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")
-		cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
+		if cmd != explain {
+			cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
+		}
 		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
 		cmd.Flags().StringVar(&opts.cacheProbe, "artifact-cache", "", "reuse one deterministic file; supply a toolchain fingerprint shell command")
 		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")

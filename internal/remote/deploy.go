@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ch55secake/nova/internal/worker"
+	"github.com/ch55secake/nova/internal/workspace"
 )
 
 //go:embed assets
@@ -27,15 +28,34 @@ type Deployment struct {
 
 var toolName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$`)
 
+var platforms = map[string]string{"Darwin arm64": "darwin/arm64", "Linux x86_64": "linux/amd64"}
+
+// ValidateRequirements checks the constraints known without an SSH probe.
+func ValidateRequirements(req workspace.Requirements) error {
+	supported := req.Platform == ""
+	for _, platform := range platforms {
+		supported = supported || platform == req.Platform
+	}
+	if !supported {
+		return fmt.Errorf("unsupported required platform; no compatible Nova worker")
+	}
+	for _, tool := range req.Tools {
+		if !toolName.MatchString(tool) {
+			return fmt.Errorf("expected a PATH executable for each required tool")
+		}
+	}
+	return nil
+}
+
 func (s SSH) checkRequirements(ctx context.Context, platform string) error {
+	if err := ValidateRequirements(s.Requirements); err != nil {
+		return err
+	}
 	if need := s.Requirements.Platform; need != "" && need != platform {
 		return fmt.Errorf("%w: %s has platform %s, need %s", errUnavailable, s.Host, platform, need)
 	}
 	var checks []string
 	for _, tool := range s.Requirements.Tools {
-		if !toolName.MatchString(tool) {
-			return fmt.Errorf("expected a PATH executable, got %q", tool)
-		}
 		checks = append(checks, "command -v "+tool+" >/dev/null")
 	}
 	if len(checks) > 0 {
@@ -51,13 +71,8 @@ func (s *SSH) Deploy(ctx context.Context) (Deployment, error) {
 	if err != nil {
 		return Deployment{}, err
 	}
-	var platform string
-	switch system {
-	case "Darwin arm64":
-		platform = "darwin/arm64"
-	case "Linux x86_64":
-		platform = "linux/amd64"
-	default:
+	platform, ok := platforms[system]
+	if !ok {
 		return Deployment{}, fmt.Errorf("%w: unsupported builder platform %q", errUnavailable, system)
 	}
 	if err := s.checkRequirements(ctx, platform); err != nil {
