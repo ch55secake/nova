@@ -36,6 +36,11 @@ platform. Run another command from the same checkout while a build is in
 progress and Nova gives it a separate workspace. The builder [sets its job
 limit](docs/configuration.md#parallel-builds) from its CPUs and memory.
 
+For automatic routing in OpenCode and Codex Zsh sessions, run
+`nova integrate agents`. A root `nova.toml` opts in a checkout. Use
+`nova routing enable` to include all linked worktrees.
+[Agent setup and removal](docs/configuration.md#agent-integration).
+
 ## Examples
 
 ```sh

@@ -27,6 +27,44 @@ shared: a checkout without `nova.toml` uses Nova's default sync rules and no
 configured artifacts. It does not inherit another branch's exclusions,
 requirements, cache settings or output paths.
 
+## Agent integration
+
+With a builder registered, run these commands from a trusted repository:
+
+```sh
+nova integrate agents    # install for this user
+nova integrate status
+nova routing status      # current worktree
+nova routing enable      # optional: opt in all linked worktrees
+```
+
+Nova adds one source line to `${ZDOTDIR:-$HOME}/.zshenv`. New non-interactive
+Zsh command shells with `OPENCODE_SESSION_ID` or `CODEX_THREAD_ID` use Nova
+shims in opted-in worktrees. Interactive shells keep normal tool lookup.
+The hook follows `cd`; inherited shims check the command's working directory
+again. Rerun `nova integrate agents` after moving or upgrading the executable.
+`nova integrate remove` removes the hook and shims, leaving routing preferences
+and builders intact. It does not change agent instruction files.
+
+The shims recognize build, check, lint and test commands for Make, Cargo,
+Go, Swift, JavaScript, Python and other common tools. For example, Nova
+forwards `nix develop -c cargo +stable test` as one command. Ordinary Cargo
+and common Make checks use compact output; structured output, test discovery
+and verbose flags request full streams. Simple standalone `rustc` binaries
+and relative `-o` outputs are retrieved relative to the invoking directory.
+Use artifact rules for other layouts.
+
+Editing, interactive, preview, watch and unrecognized actions run locally.
+Use `nova run -- COMMAND ...` explicitly for custom scripts, absolute tool
+paths, shells that replace PATH, or when piping full output. A remote failure
+is never retried locally. Only opt in projects whose build scripts you trust.
+
+For managed dotfiles, use `nova integrate agents --dir /absolute/dedicated/dir`
+and source `/absolute/dedicated/dir/init.zsh` from `.zshenv`. Pass the same
+`--dir` to `status` or `remove`. Nova refuses to rewrite a symlinked startup
+file. When migrating, remove old build wrappers, PATH hooks and tool symlinks
+from the previous integration first. Keep SSH and provider policy separate.
+
 ## SSH and builder selection
 
 Nova uses your OpenSSH configuration for usernames, keys, ports and jump

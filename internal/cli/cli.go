@@ -231,7 +231,7 @@ func New(version string) *cobra.Command {
 		RunE:  root.RunE,
 	}
 	run.Flags().SetInterspersed(false)
-	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand())
+	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand())
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), benchCommand(resolve, &c))
 	for _, cmd := range []*cobra.Command{root, run} {
 		cmd.Flags().StringVar(&opts.platform, "platform", "", "required builder OS/architecture")

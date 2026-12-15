@@ -9,6 +9,23 @@ import (
 	"unicode/utf8"
 )
 
+// RelativeOutput converts a compiler's cwd-relative output using the same
+// project boundary as Scan, including nested nova.toml files.
+func RelativeOutput(cwd, output string) (string, error) {
+	if err := checkPath(output); err != nil {
+		return "", err
+	}
+	cwd, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", err
+	}
+	root, _, err := projectRoot(cwd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Rel(root, filepath.Join(cwd, output))
+}
+
 // Outputs matches complete argument vectors, independent of upload exclusions.
 func (p *Project) Outputs(argv, override []string, skip bool) ([]string, error) {
 	if skip {

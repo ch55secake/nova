@@ -1,9 +1,33 @@
 package cli
 
 import (
+	"github.com/ch55secake/nova/internal/agent"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
+
+func integrateCommand() *cobra.Command {
+	group := &cobra.Command{Use: "integrate", Short: "Manage automatic agent command routing"}
+	var dir string
+	group.PersistentFlags().StringVar(&dir, "dir", "", "use a dedicated output directory without editing .zshenv")
+	for _, action := range []struct{ name, help string }{
+		{"agents", "Install Zsh integration for OpenCode and Codex"},
+		{"status", "Inspect the installed agent integration"},
+		{"remove", "Uninstall the agent integration"},
+	} {
+		group.AddCommand(&cobra.Command{
+			Use: action.name, Short: action.help, Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				message, err := agent.Integrate(cmd.Name(), dir)
+				if err == nil {
+					cmd.Println(message)
+				}
+				return err
+			},
+		})
+	}
+	return group
+}
 
 func routingCommand() *cobra.Command {
 	group := &cobra.Command{Use: "routing", Short: "Manage automatic routing across Git worktrees"}
