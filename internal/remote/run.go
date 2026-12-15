@@ -60,6 +60,14 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 	streams.Stdout = lockedWriter{&mu, streams.Stdout}
 	streams.Stderr = lockedWriter{&mu, streams.Stderr}
 	chosen, err := s.start(ctx, d, req)
+	if errors.Is(err, errUnavailable) && fallback != nil && !req.Fallback && len(req.Artifacts) == 0 && ctx.Err() == nil {
+		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
+		chosen, err = fallback.open(ctx, s.Stderr, req)
+		if err == nil {
+			run.Builder, run.Platform = fallback.Name, chosen.platform
+			fallback = nil
+		}
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -98,6 +106,7 @@ type session struct {
 }
 
 func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*session, error) {
+	req.Storage = s.Storage
 	// Only the locally computed digest enters the shell. The workload is
 	// encoded on stdin, which stays open until cancellation or worker exit.
 	ctx, cancel := context.WithCancel(ctx)

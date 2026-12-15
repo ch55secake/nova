@@ -4,10 +4,11 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 10
+const Protocol = 11
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -16,6 +17,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Storage   config.Storage     `json:"storage"`
 	Bench     *build.Benchmark   `json:"bench,omitempty"`
 	Protocol  int                `json:"protocol"`
 	Argv      []string           `json:"argv"`
@@ -33,6 +35,7 @@ const (
 	Busy        Offer = "busy"
 	Reserved    Offer = "reserved"
 	Unavailable Offer = "unavailable"
+	LowSpace    Offer = "low_space"
 )
 
 type Prepare struct {

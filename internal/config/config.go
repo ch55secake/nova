@@ -22,9 +22,22 @@ type Config struct {
 // Policy is managed separately from mutable registrations. Never load it
 // from the project or a directory selected by --config.
 type Policy struct {
+	Storage   map[string]Storage  `toml:"storage"`
 	Providers map[string]Provider `toml:"providers"`
 	Excluded  []string            `toml:"excluded_hosts"`
 	Routes    map[string][]string `toml:"routes"`
+}
+
+type Storage struct {
+	MaxGiB  int64 `toml:"max_workspace_gib"`
+	FreeGiB int64 `toml:"min_free_gib"`
+}
+
+func (s Storage) Validate() error {
+	if s.MaxGiB < 0 || s.FreeGiB < 0 || s.MaxGiB >= 1<<33 || s.FreeGiB >= 1<<33 {
+		return fmt.Errorf("invalid workspace budget or free space limit in GiB")
+	}
+	return nil
 }
 
 type Provider struct {
@@ -50,6 +63,7 @@ func (p Provider) Lifetime() (time.Duration, error) {
 }
 
 type Builder struct {
+	Storage  Storage  `toml:"-"`
 	Routes   []string `toml:"-"`
 	Host     string   `toml:"host"`
 	MaxJobs  *int     `toml:"max_jobs,omitempty"`
@@ -80,6 +94,11 @@ func (p Policy) CheckHost(value string) error {
 }
 
 func (c Config) validate() error {
+	for name, limits := range c.Policy.Storage {
+		if err := limits.Validate(); err != nil {
+			return fmt.Errorf("storage.%s: %w", name, err)
+		}
+	}
 	for name, provider := range c.Policy.Providers {
 		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
 			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
@@ -142,6 +161,7 @@ func Load(path string) (Config, error) {
 	}
 	for name, b := range c.Builders {
 		b.Routes = c.Policy.Routes[b.Host]
+		b.Storage = c.Policy.Storage[name]
 		c.Builders[name] = b
 	}
 	return c, c.validate()

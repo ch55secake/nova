@@ -93,7 +93,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		execute := func(builder config.Builder) error {
 			connect := func(b config.Builder) remote.SSH {
-				return remote.SSH{Host: b.Host, Routes: b.Routes, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+				return remote.SSH{Host: b.Host, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
 			var fallback *remote.Fallback

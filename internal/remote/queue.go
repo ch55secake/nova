@@ -40,6 +40,8 @@ func (s *session) readOffer() error {
 		return nil
 	case worker.Unavailable:
 		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
+	case worker.LowSpace:
+		return fmt.Errorf("%w: %s below %d GiB free after cleanup; check nova storage", errUnavailable, s.Host, s.req.Storage.FreeGiB)
 	default:
 		return fmt.Errorf("unexpected reservation response from %s: %q", s.Host, s.offer)
 	}
@@ -77,6 +79,17 @@ func (s *session) compete(ctx context.Context, stop context.CancelFunc, open fun
 
 	select {
 	case err := <-primary:
+		if errors.Is(err, errUnavailable) {
+			r := <-other
+			if r.err == nil {
+				_ = s.finish(err)
+				return r.session, nil
+			}
+			if r.session != nil {
+				_ = r.session.finish(r.err)
+			}
+			return s, err
+		}
 		stop()
 		if r := <-other; r.session != nil {
 			_ = r.session.finish(context.Canceled)

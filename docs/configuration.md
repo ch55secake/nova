@@ -65,6 +65,43 @@ and source `/absolute/dedicated/dir/init.zsh` from `.zshenv`. Pass the same
 file. When migrating, remove old build wrappers, PATH hooks and tool symlinks
 from the previous integration first. Keep SSH and provider policy separate.
 
+## Builder storage
+
+Set limits by registered builder name in the user's `policy.toml`:
+
+```toml
+[storage.mac-builder]
+max_workspace_gib = 100
+min_free_gib = 25
+```
+
+Both limits are optional whole GiB; zero disables a limit. Set the same
+policy on each client using the account. Limits cover reusable Nova workspaces
+from **all clients** on that account. The free-space check uses the filesystem
+containing `~/.nova`. The workspace budget counts allocated blocks in synced
+trees, including outputs. Shared sccache, toolchains and artifact caches are
+outside the budget and are never evicted.
+
+```sh
+nova storage -b mac-builder          # usage, free space and replica locks
+nova gc -b mac-builder               # preview policy cleanup
+nova gc -b mac-builder --apply       # enforce policy now
+nova gc -b mac-builder --all         # preview all idle workspaces
+```
+
+Add `--apply` to `--all` to discard every idle replica. Eviction removes the
+remote source copy and generated files, oldest sync first. The next build
+resyncs from the local checkout. A busy replica stays protected through
+retrieval. Previews estimate recovery; shared blocks or snapshots can reduce
+actual savings.
+
+Workers check free space at admission and scan the budget about every five
+minutes on demand. Under pressure they evict idle workspaces immediately.
+The budget is a soft target: active builds can grow beyond it. If free space
+is still too low the worker declines the build before sync, allowing the
+usual fallback. If even clearing all workspaces cannot meet the free-space
+floor, Nova declines without flushing them. No background service is needed.
+
 ## Explain routing
 
 ```sh

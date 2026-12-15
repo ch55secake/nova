@@ -62,6 +62,14 @@ func TestExecution(t *testing.T) {
 		}
 	})
 
+	t.Run("low disk declines before sync", func(t *testing.T) {
+		host := client
+		host.Storage.FreeGiB = 1 << 32
+		req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"true"}, Source: workspace.Manifest{ID: strings.Repeat("f", 64), Dir: "."}}
+		if _, err := host.start(t.Context(), d, req); !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "GiB free") {
+			t.Fatalf("low disk: %v", err)
+		}
+	})
 	t.Run("startup diagnostics", func(t *testing.T) {
 		client := client
 		var diagnostics, workload bytes.Buffer

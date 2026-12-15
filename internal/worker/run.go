@@ -69,6 +69,13 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("reserve builder and workspace: %w", err)
 	}
 	defer r.release()
+	ok, err := admitStorage(ctx, filepath.Join(home, ".nova"), req.Storage)
+	if err != nil {
+		return fmt.Errorf("check builder storage: %w", err)
+	}
+	if !ok {
+		return enc.Encode(LowSpace)
+	}
 	waited := time.Since(queued)
 	if err := enc.Encode(Reserved); err != nil {
 		return err
