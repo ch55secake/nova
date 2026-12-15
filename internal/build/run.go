@@ -25,6 +25,8 @@ type Artifact struct {
 }
 
 type Run struct {
+	Session    string
+	CacheHit   *bool
 	Bench      *Benchmark
 	ID         int64
 	Started    time.Time

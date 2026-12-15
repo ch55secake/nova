@@ -4,10 +4,11 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 10
+const Protocol = 11
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -16,6 +17,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Storage   config.Storage     `json:"storage"`
 	Bench     *build.Benchmark   `json:"bench,omitempty"`
 	Protocol  int                `json:"protocol"`
 	Argv      []string           `json:"argv"`
@@ -33,6 +35,7 @@ const (
 	Busy        Offer = "busy"
 	Reserved    Offer = "reserved"
 	Unavailable Offer = "unavailable"
+	LowSpace    Offer = "low_space"
 )
 
 type Prepare struct {
@@ -57,6 +60,7 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
+	CacheHit  *bool            `json:"artifact_cache_hit,omitempty"`
 	Bench     *build.Benchmark `json:"bench,omitempty"`
 	Type      string           `json:"type"`
 	Data      []byte           `json:"data,omitempty"`

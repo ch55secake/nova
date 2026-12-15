@@ -1,0 +1,154 @@
+package cli
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/ch55secake/nova/internal/agent"
+	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/history"
+	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/spf13/cobra"
+)
+
+func explainCommand(resolve resolver, c *config.Config, opts *runOptions) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "explain [flags] -- command [args...]",
+		Short: "Explain agent routing or an explicit run without contacting builders",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return explain(cmd, args, resolve, *c, *opts)
+		},
+	}
+	cmd.Flags().SetInterspersed(false)
+	cmd.Flags().Bool("run", false, "explain explicit nova run instead of automatic agent routing")
+	return cmd
+}
+
+func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Config, opts runOptions) error {
+	d := output(cmd)
+	// Run flags represent an explicit invocation, bypassing the agent's
+	// classifier, output defaults and rustc artifact inference.
+	explicit, _ := cmd.Flags().GetBool("run")
+	for _, name := range []string{"builder", "prefer", "provision", "platform", "requires", "compact", "sccache", "artifact-cache", "artifact", "no-artifacts"} {
+		explicit = explicit || cmd.Flags().Changed(name)
+	}
+	input := args
+	if explicit {
+		input = nil
+	}
+	plan, err := agent.Plan(cmd.Context(), input)
+	if err != nil {
+		return err
+	}
+	d.field("Worktree", displayArg(plan.Root))
+	d.field("Opt-in", plan.Source)
+	switch {
+	case explicit:
+		d.field("Route", "remote (explicit nova run)")
+	case !plan.Remote:
+		reason := plan.Rule
+		if plan.Skipped {
+			reason = plan.Source
+		}
+		d.field("Route", "local ("+reason+")")
+		d.field("Output", "local tool defaults")
+		d.field("Artifacts", "no retrieval")
+		return nil
+	default:
+		d.field("Route", "remote (agent: "+plan.Rule+")")
+		opts.compact = plan.Compact
+		if plan.Artifact != "" {
+			opts.artifacts = []string{plan.Artifact}
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	project, err := workspace.Inspect(cwd)
+	if err != nil {
+		return err
+	}
+	if project.Root != plan.Root {
+		d.field("Project", displayArg(project.Root))
+	}
+	outputs, req, err := opts.workload(project, args)
+	if err != nil {
+		return err
+	}
+	mode := "full streams"
+	if opts.compact {
+		mode = "compact"
+	}
+	d.field("Output", mode)
+	d.field("Artifacts", cmp.Or(commandLine(outputs), "none"))
+	if opts.cacheProbe != "" {
+		d.field("Artifact cache", "enabled (probe not run)")
+	}
+	if useSccache(cmd, project) {
+		d.field("Rust cache", "sccache requested")
+	}
+	d.field("Platform", cmp.Or(req.Platform, "any supported"))
+	d.field("Required tools", cmp.Or(strings.Join(req.Tools, ", "), "none configured"))
+	if len(c.Policy.Excluded) > 0 {
+		d.field("Policy excludes", commandLine(c.Policy.Excluded))
+	}
+	if cmd.Flags().Changed("provision") {
+		name, _ := cmd.Flags().GetString("provision")
+		p, ok := c.Policy.Providers[name]
+		if !ok {
+			return fmt.Errorf("unknown provider; configure it in policy.toml")
+		}
+		d.field("Provider", name)
+		if p.IdleTimeout != "" {
+			d.field("Idle timeout", p.IdleTimeout)
+		}
+		d.field("Fallback", "none (provider only)")
+	} else {
+		name, b, err := resolve()
+		if err != nil {
+			return err
+		}
+		mode := "default"
+		if cmd.Flags().Changed("builder") {
+			mode = "pinned"
+		} else if cmd.Flags().Changed("prefer") {
+			mode = "preferred"
+		}
+		d.field("Primary", candidate(name, req.Platform)+" ("+mode+")")
+		fallback := fallbackName(b, outputs)
+		switch {
+		case fallback != "":
+			d.field("Fallback", candidate(fallback, req.Platform)+" if busy, unavailable or incompatible")
+		case mode == "pinned":
+			d.field("Fallback", "disabled by builder pin")
+		case len(outputs) > 0:
+			d.field("Fallback", "disabled by artifact retrieval")
+		default:
+			d.field("Fallback", "none configured")
+		}
+		others := slices.DeleteFunc(slices.Sorted(maps.Keys(c.Builders)), func(n string) bool { return n == name || n == fallback })
+		if len(others) > 0 {
+			d.field("Not candidates", strings.Join(others, ", "))
+		}
+	}
+	d.field("At runtime", "platform, tools, reachability and free slots are unverified")
+	return nil
+}
+
+func candidate(name, platform string) string {
+	last := history.LastPlatform(name)
+	if last == "" {
+		return name + " (platform unknown)"
+	}
+	note := "last seen " + displayArg(last)
+	if platform != "" && platform != last {
+		note += ", incompatible if unchanged"
+	}
+	return name + " (" + note + ")"
+}

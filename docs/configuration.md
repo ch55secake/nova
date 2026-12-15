@@ -1,5 +1,134 @@
 # Configuring Nova
 
+## Automatic routing in Git worktrees
+
+Run `nova routing enable` once anywhere in a checkout to opt this user into
+automatic routing across existing and future linked worktrees, including
+detached checkouts. This is a preference for integrations: it does not install
+shell hooks or change explicit `nova run` commands.
+
+```sh
+nova routing status              # effective decision and source
+nova routing disable --worktree  # keep just this checkout local
+nova routing enable --worktree   # remove that override
+nova routing disable             # revoke the shared repository opt-in
+```
+
+Integrations can use `nova routing status --quiet` from the command's working
+directory. It succeeds only when routing is enabled. A worktree opt-out wins
+over a root `nova.toml`, which wins over repository opt-in. Otherwise routing
+is disabled. Revoking the shared preference leaves `nova.toml` effective.
+
+Nova stores user preferences under `~/.nova/routing/`, keyed by the canonical
+Git common directory for the repository and the private Git directory for a
+worktree override. Nested repositories and separate clones are independent.
+Moving the repository may require a new opt-in. Only the routing decision is
+shared: a checkout without `nova.toml` uses Nova's default sync rules and no
+configured artifacts. It does not inherit another branch's exclusions,
+requirements, cache settings or output paths.
+
+## Agent integration
+
+With a builder registered, run these commands from a trusted repository:
+
+```sh
+nova integrate agents    # install for this user
+nova integrate status
+nova routing status      # current worktree
+nova routing enable      # optional: opt in all linked worktrees
+```
+
+Nova adds one source line to `${ZDOTDIR:-$HOME}/.zshenv`. New non-interactive
+Zsh command shells with `OPENCODE_SESSION_ID` or `CODEX_THREAD_ID` use Nova
+shims in opted-in worktrees. Interactive shells keep normal tool lookup.
+The hook follows `cd`; inherited shims check the command's working directory
+again. Rerun `nova integrate agents` after moving or upgrading the executable.
+`nova integrate remove` removes the hook and shims, leaving routing preferences
+and builders intact. It does not change agent instruction files.
+
+The shims recognize build, check, lint and test commands for Make, Cargo,
+Go, Swift, JavaScript, Python and other common tools. For example, Nova
+forwards `nix develop -c cargo +stable test` as one command. Ordinary Cargo
+and common Make checks use compact output; structured output, test discovery
+and verbose flags request full streams. Simple standalone `rustc` binaries
+and relative `-o` outputs are retrieved relative to the invoking directory.
+Use artifact rules for other layouts.
+
+Editing, interactive, preview, watch and unrecognized actions run locally.
+Use `nova run -- COMMAND ...` explicitly for custom scripts, absolute tool
+paths, shells that replace PATH, or when piping full output. A remote failure
+is never retried locally. Only opt in projects whose build scripts you trust.
+
+For managed dotfiles, use `nova integrate agents --dir /absolute/dedicated/dir`
+and source `/absolute/dedicated/dir/init.zsh` from `.zshenv`. Pass the same
+`--dir` to `status` or `remove`. Nova refuses to rewrite a symlinked startup
+file. When migrating, remove old build wrappers, PATH hooks and tool symlinks
+from the previous integration first. Keep SSH and provider policy separate.
+
+## Builder storage
+
+Set limits by registered builder name in the user's `policy.toml`:
+
+```toml
+[storage.mac-builder]
+max_workspace_gib = 100
+min_free_gib = 25
+```
+
+Both limits are optional whole GiB; zero disables a limit. Set the same
+policy on each client using the account. Limits cover reusable Nova workspaces
+from **all clients** on that account. The free-space check uses the filesystem
+containing `~/.nova`. The workspace budget counts allocated blocks in synced
+trees, including outputs. Shared sccache, toolchains and artifact caches are
+outside the budget and are never evicted.
+
+```sh
+nova storage -b mac-builder          # usage, free space and replica locks
+nova gc -b mac-builder               # preview policy cleanup
+nova gc -b mac-builder --apply       # enforce policy now
+nova gc -b mac-builder --all         # preview all idle workspaces
+```
+
+Add `--apply` to `--all` to discard every idle replica. Eviction removes the
+remote source copy and generated files, oldest sync first. The next build
+resyncs from the local checkout. A busy replica stays protected through
+retrieval. Previews estimate recovery; shared blocks or snapshots can reduce
+actual savings.
+
+Workers check free space at admission and scan the budget about every five
+minutes on demand. Under pressure they evict idle workspaces immediately.
+The budget is a soft target: active builds can grow beyond it. If free space
+is still too low the worker declines the build before sync, allowing the
+usual fallback. If even clearing all workspaces cannot meet the free-space
+floor, Nova declines without flushing them. No background service is needed.
+
+## Explain routing
+
+```sh
+nova explain -- nix develop -c make check
+nova explain -- cargo fmt
+nova explain --run -- ./scripts/verify.sh
+nova explain --prefer linux-builder --requires go -- go test ./...
+nova explain --provision sandbox -- make build
+```
+
+By default `explain` simulates a command reaching the agent shims in the
+current directory, even from an interactive terminal. It shows the worktree
+preference, matching rule, output mode and artifact selection. It does not
+check whether a particular shell actually loaded the integration. Use
+`nova integrate status` to inspect the installation.
+
+`--run` or a run override before `--` (such as `-b`, `--prefer`, `--compact`
+or `--artifact`) models an explicit `nova run`, bypassing automatic command
+classification and inferred outputs. Put tool arguments after `--`.
+
+Only the primary and its direct fallback are candidates. A pin or artifact
+retrieval prevents fallback. Last-seen platforms come from local history;
+they may have changed. Nova cannot verify current capabilities, connectivity
+or slots offline. It reads configuration and Git paths without scanning
+sources, recording a build, probing SSH, running commands or invoking hooks.
+It omits workload arguments, cache probe scripts and provider command arrays.
+
 ## SSH and builder selection
 
 Nova uses your OpenSSH configuration for usernames, keys, ports and jump
@@ -290,6 +419,39 @@ symlinks, use `..` or address Git metadata.
 Nova serializes retrieval into the same local project. If two builds return
 the same file, the last installation wins. Use separate worktrees or distinct
 output paths to keep both results.
+
+## Agent sessions
+
+```sh
+nova sessions                         # recent activity by session and worktree
+nova sessions --live                   # active builds, refreshed every second
+nova stats --sessions --project app    # aggregate outcomes and timings
+nova history show 42                   # session fingerprint for a build
+```
+
+Nova groups observations by a short hash of the OpenCode session or Codex
+thread ID, independent of the checkout. The original identifier is not saved.
+Earlier builds and commands without an agent ID appear as `unknown`. This is
+an activity view, not a list of open tabs. Idle sessions and commands that
+bypass Nova are invisible.
+
+`sessions` keeps the latest remote build and local decision per session and
+worktree, plus concurrent builds in the selected window. `--live` shows
+only active builds and prints a single snapshot when redirected. Live phase
+times are estimates. Readers do not modify the history database. A dead
+client appears as `interrupted`, not active.
+
+Agent shims record `local` for a local tool decision and `skipped` for a
+build observed outside an opted-in worktree. These are routing decisions,
+not successful executions. Only the tool name, worktree, timestamp, decision
+and session fingerprint are recorded for local routes. No shell history,
+prompts, local arguments or output are collected.
+
+Both views default to 100 matching observations. Use `-n` to change the
+window. Builder and exact-command filters exclude local decisions. Session
+statistics use successful builds for median queue and execution times.
+Artifact cache hits count only measured `--artifact-cache` lookups, never
+inferred compiler cache hits or fast builds.
 
 ## Local build history
 

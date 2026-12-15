@@ -128,6 +128,12 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	d.field("Build", d.heading(strconv.FormatInt(r.ID, 10)))
 	d.field("Started", r.Started.Format(time.RFC3339))
 	d.field("Status", d.status(r.Status))
+	if r.Session != "" {
+		d.field("Session", r.Session)
+	}
+	if r.CacheHit != nil {
+		d.field("Artifact cache hit", *r.CacheHit)
+	}
 	if r.FailedPhase != "" {
 		d.field("Failure phase", r.FailedPhase)
 	}

@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
 type SSH struct {
+	Storage      config.Storage
 	Requirements workspace.Requirements
 	Host         string
 	Routes       []string

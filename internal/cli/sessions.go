@@ -1,0 +1,161 @@
+package cli
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ch55secake/nova/internal/history"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
+)
+
+func sessionsCommand(builder *string) *cobra.Command {
+	var f history.Filter
+	var live bool
+	cmd := &cobra.Command{
+		Use: "sessions", Short: "Show active and recently observed agent sessions", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			f.Builder = *builder
+			d := output(cmd)
+			watch := live && d.width > 0
+			var frame bytes.Buffer
+			if watch {
+				d.out = &frame
+			}
+			for {
+				events, err := history.Observations(f, live)
+				if err != nil {
+					return err
+				}
+				if err := d.sessions(events); err != nil || !watch {
+					return err
+				}
+				if _, err := fmt.Fprint(cmd.OutOrStdout(), "\033[H\033[J", frame.String()); err != nil {
+					return err
+				}
+				frame.Reset()
+				select {
+				case <-cmd.Context().Done():
+					return nil
+				case <-time.After(time.Second):
+				}
+			}
+		},
+	}
+	cmd.Flags().BoolVar(&live, "live", false, "show active builds only; refresh every second on a terminal")
+	cmd.Flags().IntVarP(&f.Limit, "limit", "n", 100, "maximum number of matching observations to consider")
+	cmd.Flags().StringVar(&f.Project, "project", "", "filter by project directory name")
+	return cmd
+}
+
+func (d display) sessions(events []history.Observation) error {
+	if len(events) == 0 {
+		_, err := fmt.Fprintln(d.out, "No matching session activity.")
+		return err
+	}
+	// Keep concurrent builds visible. An incidental local tool query should
+	// never hide the last remote result from the same checkout.
+	type key struct {
+		session, root string
+		local         bool
+	}
+	seen := map[key]bool{}
+	var rows [][]string
+	for _, e := range events {
+		k := key{e.Session, e.Root, e.ID == 0}
+		if !e.Active && seen[k] {
+			continue
+		}
+		seen[k] = true
+		builder, queue, execution := "—", "—", "—"
+		ref := e.Tool
+		if e.ID != 0 {
+			builder = cmp.Or(e.Builder, "—")
+			queue, execution = duration(e.Queue), duration(e.Execution)
+			ref = "#" + strconv.FormatInt(e.ID, 10)
+		}
+		project := displayArg(e.Project)
+		if d.width > 0 {
+			project = ansi.Truncate(project, 16, "…")
+		}
+		row := []string{e.Session, project, d.status(e.Status), builder, ref}
+		if d.width == 0 || d.width >= 90 {
+			row = append(row, queue, execution)
+		}
+		rows = append(rows, append(row, e.Started.Format("01-02 15:04")))
+	}
+	header := []string{"Session", "Worktree", "Status", "Builder", "Build/tool"}
+	if d.width == 0 || d.width >= 90 {
+		header = append(header, "Queue", "Execution")
+	}
+	return d.table(append(header, "Started"), rows)
+}
+
+func (d display) sessionStats(events []history.Observation) error {
+	if len(events) == 0 {
+		_, err := fmt.Fprintln(d.out, "No matching session activity.")
+		return err
+	}
+	type summary struct {
+		session          string
+		counts           map[string]int
+		queue, execution []time.Duration
+		hits, probes     int
+	}
+	var ordered []*summary
+	groups := map[string]*summary{}
+	for _, e := range events {
+		s := groups[e.Session]
+		if s == nil {
+			s = &summary{session: e.Session, counts: make(map[string]int)}
+			groups[e.Session] = s
+			ordered = append(ordered, s)
+		}
+		status := e.Status
+		if e.Active {
+			status = "active"
+		}
+		s.counts[status]++
+		if status == "succeeded" {
+			s.queue = append(s.queue, e.Queue)
+			s.execution = append(s.execution, e.Execution)
+		}
+		if e.CacheHit != nil {
+			s.probes++
+			if *e.CacheHit {
+				s.hits++
+			}
+		}
+	}
+	for _, s := range ordered {
+		var totals []string
+		for _, status := range []string{"active", "succeeded", "failed", "cancelled", "interrupted", "local", "skipped"} {
+			if n := s.counts[status]; n != 0 {
+				totals = append(totals, fmt.Sprintf("%d %s", n, d.status(status)))
+			}
+		}
+		if _, err := fmt.Fprintf(d.out, "%s  %s\n", d.heading(s.session), strings.Join(totals, ", ")); err != nil {
+			return err
+		}
+		var metrics []string
+		if len(s.queue) > 0 {
+			slices.Sort(s.queue)
+			slices.Sort(s.execution)
+			metrics = append(metrics, fmt.Sprintf("Median queue %s, execution %s", duration(median(s.queue)), duration(median(s.execution))))
+		}
+		if s.probes > 0 {
+			metrics = append(metrics, fmt.Sprintf("Artifact cache %d/%d hits", s.hits, s.probes))
+		}
+		if len(metrics) > 0 {
+			if _, err := fmt.Fprintln(d.out, "  "+strings.Join(metrics, "  ")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

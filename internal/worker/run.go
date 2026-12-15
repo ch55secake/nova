@@ -69,6 +69,13 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("reserve builder and workspace: %w", err)
 	}
 	defer r.release()
+	ok, err := admitStorage(ctx, filepath.Join(home, ".nova"), req.Storage)
+	if err != nil {
+		return fmt.Errorf("check builder storage: %w", err)
+	}
+	if !ok {
+		return enc.Encode(LowSpace)
+	}
 	waited := time.Since(queued)
 	if err := enc.Encode(Reserved); err != nil {
 		return err
@@ -142,6 +149,7 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), Bench: req.Bench})
 	}
 	var cache *artifactCache
+	var cacheHit *bool
 	if req.Source.CacheProbe != "" {
 		version, err := fingerprint(ctx, cmd, req.Source.CacheProbe)
 		if err != nil {
@@ -156,11 +164,12 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		if err != nil {
 			return fmt.Errorf("restore artifact: %w", err)
 		}
+		cacheHit = &hit
 		if hit {
 			if err := send(Event{Type: "diagnostic", Data: []byte("nova: artifact cache hit\n")}); err != nil {
 				return err
 			}
-			return holdOutputs(ctx, send, Event{Type: "exit", Execution: time.Since(started)})
+			return holdOutputs(ctx, send, Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit})
 		}
 	}
 	if err := cmd.Start(); err != nil {
@@ -172,10 +181,10 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		if err := send(Event{Type: "diagnostic", Data: []byte(message)}); err != nil {
 			return err
 		}
-		return send(Event{Type: "exit", Code: code, Execution: time.Since(started)})
+		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), CacheHit: cacheHit})
 	}
 	err := wait(ctx, cmd)
-	result := Event{Type: "exit", Execution: time.Since(started)}
+	result := Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		result.Code = exit.ExitCode()
