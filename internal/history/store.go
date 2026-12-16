@@ -80,6 +80,7 @@ const schema = `
 		artifacts TEXT
 	);
 	CREATE INDEX IF NOT EXISTS by_project ON builds(project, id);
+	CREATE INDEX IF NOT EXISTS by_root_started ON builds(root, started_ns);
 	CREATE INDEX IF NOT EXISTS by_builder ON builds(builder, id);
 	CREATE INDEX IF NOT EXISTS active ON builds(pid) WHERE pid IS NOT NULL;
 	CREATE TABLE IF NOT EXISTS build_profiles (

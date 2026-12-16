@@ -71,7 +71,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			hosts[t.group] = cache[key]
 		}
 		var mu sync.Mutex
-		results := g.schedule(cmd.Context(), hosts, func(i int, h shardHost) shardResult {
+		results := runBatch(cmd, p.Root, g, hosts, func(i int, h shardHost) shardResult {
 			task := g.Tasks[i]
 			project := g.project(p, task)
 			child := &cobra.Command{}
@@ -108,30 +108,33 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project nova.graph.toml, - for stdin)")
 	cmd.Flags().BoolVar(&explain, "explain", false, "validate and print task order and placement constraints offline")
+	balanceFlags(cmd)
 	return cmd
 }
 
-// A single coordinator owns readiness, group affinity and per-host capacity.
-// A completion releases its slot immediately, without a whole-level barrier.
-func (g *graphPlan) schedule(ctx context.Context, hosts map[int][]shardHost, execute func(int, shardHost) shardResult) []shardResult {
-	type completion struct {
-		i      int
-		host   string
-		result shardResult
-	}
-	done := make(chan completion)
+type completion struct {
+	i      int
+	host   string
+	result shardResult
+}
+
+// Both replay and live execution release capacity one completion at a time.
+// No lane receives a fixed queue or retries a started command.
+func (s schedule) dispatch(ctx context.Context, start func(int, shardHost), wait func() completion) []shardResult {
+	g := s.graph
 	results := make([]shardResult, len(g.Tasks))
 	active := map[string]int{}
 	pinned := map[int]string{}
 	running := 0
 	for {
-		for _, i := range g.order {
+		for _, i := range s.order {
 			t := g.Tasks[i]
 			if results[i].run.Status != "" {
 				continue
 			}
 			if ctx.Err() != nil {
 				results[i].run.Status = "cancelled"
+				results[i].err = ctx.Err()
 				continue
 			}
 			ready := true
@@ -148,15 +151,7 @@ func (g *graphPlan) schedule(ctx context.Context, hosts map[int][]shardHost, exe
 			if !ready {
 				continue
 			}
-			var chosen shardHost
-			for _, h := range hosts[t.group] {
-				if pin := pinned[t.group]; pin != "" && pin != h.name {
-					continue
-				}
-				if active[h.name] < h.slots && (chosen.name == "" || active[h.name] < active[chosen.name]) {
-					chosen = h
-				}
-			}
+			chosen := s.choose(i, active, pinned[t.group])
 			if chosen.name == "" {
 				continue
 			}
@@ -164,12 +159,12 @@ func (g *graphPlan) schedule(ctx context.Context, hosts map[int][]shardHost, exe
 			active[chosen.name]++
 			results[i].run.Status = "running"
 			running++
-			go func() { done <- completion{i, chosen.name, execute(i, chosen)} }()
+			start(i, chosen)
 		}
 		if running == 0 {
 			return results
 		}
-		c := <-done
+		c := wait()
 		running--
 		active[c.host]--
 		if c.result.run.Status == "" {

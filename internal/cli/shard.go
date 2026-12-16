@@ -17,9 +17,10 @@ import (
 )
 
 type shardHost struct {
-	name    string
-	builder config.Builder
-	slots   int
+	name     string
+	platform string
+	builder  config.Builder
+	slots    int
 }
 
 type shardResult struct {
@@ -69,7 +70,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 			if slots == 0 {
 				slots = d.Capacity.Jobs()
 			}
-			candidates[i] = shardHost{n, builder, slots}
+			candidates[i] = shardHost{name: n, platform: d.Platform, builder: builder, slots: slots}
 		})
 	}
 	wg.Wait()
@@ -153,26 +154,33 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		g := &graphPlan{}
+		candidates := map[int][]shardHost{}
+		for i, value := range shards {
+			argv := slices.Clone(args)
+			for j, arg := range argv {
+				if arg == "{}" {
+					argv[j] = value
+				}
+			}
+			g.Tasks = append(g.Tasks, graphTask{Argv: argv, Dir: p.Source.Dir, group: i})
+			g.order = append(g.order, i)
+			candidates[i] = hosts
+		}
 		var mu sync.Mutex
-		results := scheduleShards(cmd.Context(), hosts, len(shards), func(i int, h shardHost) shardResult {
+		results := runBatch(cmd, p.Root, g, candidates, func(i int, h shardHost) shardResult {
 			child := &cobra.Command{}
 			child.SetContext(cmd.Context())
 			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
 			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
-			argv := slices.Clone(args)
-			for j, arg := range argv {
-				if arg == "{}" {
-					argv[j] = shards[i]
-				}
-			}
 			var result shardResult
 			opts := runOptions{snapshot: p, result: &result.run, noArtifacts: true}
-			result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], argv)
+			result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
 			return result
 		})
 		var failure error
 		for i, r := range results {
-			cmd.PrintErrf("shard %d %q  %s  %s", i+1, shards[i], r.run.Status, r.run.Builder)
+			cmd.PrintErrf("shard %d  %s  %s", i+1, r.run.Status, r.run.Builder)
 			if r.run.ID != 0 {
 				cmd.PrintErrf(" #%d", r.run.ID)
 			}
@@ -189,5 +197,6 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 	cmd.Flags().StringArrayVar(&shards, "shard", nil, "replace {} with this exact argument (repeatable)")
 	cmd.Flags().StringArrayVar(&requires, "requires", nil, "additional required PATH tool (repeatable)")
 	cmd.Flags().StringVar(&platform, "platform", "", "required OS/architecture, e.g. linux/amd64")
+	balanceFlags(cmd)
 	return cmd
 }

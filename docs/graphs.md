@@ -89,6 +89,10 @@ available history IDs in declaration order. The first failure in that
 order sets the exit status. Ctrl+C cancels running work and pending
 dispatch, returning 130.
 
+`nova graph --timings` shows the [history-based scheduling decision](balancing.md)
+and actual durations on stderr. Item numbers refer to declaration order.
+`--balance=false` keeps the original topological priority.
+
 ## Serial comparison
 
 For a synthetic overlap check, prepend `sleep 2; ` to each consumer's
