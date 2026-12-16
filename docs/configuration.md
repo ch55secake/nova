@@ -720,6 +720,59 @@ Shards and graphs [balance work using recent timings](balancing.md).
 Use `--timings` for the scheduling decision and measured results on stderr,
 or `--balance=false` to run the original next-available-lane strategy.
 
+### Discover test groups
+
+```sh
+nova shard --discover --plan -- go test ./...
+nova shard --discover --timings -- go test -run '^TestAPI' ./internal/...
+nova shard --discover -- cargo test --locked -p my-cli --tests --no-fail-fast
+```
+
+Use `--discover` only when packages or test executables can run independently.
+Keep suites sharing a database, port or serial setup across executables in
+one ordinary `nova run`. Nova cannot infer those constraints from a test name.
+`--plan` contacts the builders and runs metadata commands but no tests. It
+lists group IDs, proposed order, eligible builders and available estimates.
+The same IDs link results to build numbers on stderr. Native runners report
+individual cases and own setup, filtering, skips and teardown.
+
+* **Go:** `go list` expands one `./...` or `./path/...` pattern. Each package
+  runs once, including its `TestMain`. The adapter accepts `-run`, `-skip`,
+  `-count`, `-timeout`, `-short`, `-race` and `-v`.
+* **Cargo:** use the flag order shown above. `cargo metadata --no-deps`
+  identifies library, binary and integration harnesses in one package.
+  `--no-fail-fast` lets other harnesses finish on failure. Pass filters after
+  `--`, including `--ignored`, `--include-ignored`, `--exact` and `--skip`.
+  Each builder runs one Cargo group at a time to favor reuse of its target
+  directory. Cargo handles compilation and configured target runners. Nova
+  never copies native binaries between builders.
+
+Discovery uses one snapshot and compares ordered inventories on builders
+matching the first eligible OS and architecture. Use equivalent toolchains
+and runner configuration. Unsupported flags (including serial execution),
+failed discovery, different inventories, metadata over 8 MiB or fewer than
+two or more than 1,024 groups keep the original invocation. No retry occurs
+after tests start. With only one compatible builder Nova normally skips the
+probe and lets the runner parallelize locally. `--plan` still shows candidate
+groups; `--balance=false` exercises the split for comparison.
+
+#### End-to-end comparison
+
+Warm macOS arm64 runs, timed from CLI launch to exit including builder
+selection, queueing, discovery, sync and compilation where applicable:
+
+| Workload | Ordinary | Forced split | Default discovery | Matching case outcomes |
+| --- | ---: | ---: | ---: | ---: |
+| Nova `go test -count=1 -v ./internal/...` | 9.74 s | 17.31 s | 8.31 s | 118 |
+| Caelum `c350bf24`, Cargo example above with `-p caelum-cli` | 1.50 s | 4.19 s | 1.35 s | 8 |
+
+These are single observations under varying load. Both had only one
+compatible builder: nine Go packages or two Cargo harnesses cost more to
+dispatch separately than to run together. Default discovery ran the original
+command; timing differences from ordinary runs reflect noise. This experiment
+doesn't establish a multi-builder speedup. The adapter fixtures also compare
+deliberate failures and ignored cases against native exit codes 1 and 101.
+
 ## Task graphs
 
 Use [a task graph](graphs.md) when jobs depend on one another or need to

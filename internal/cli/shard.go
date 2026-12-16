@@ -11,6 +11,7 @@ import (
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/discovery"
 	"github.com/ch55secake/nova/internal/remote"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
@@ -133,9 +134,13 @@ func scheduleShards(ctx context.Context, hosts []shardHost, count int, execute f
 
 func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 	var shards, requires []string
+	var discover, plan bool
 	var platform string
-	cmd := &cobra.Command{Use: "shard --shard VALUE ... -- command ... {} ...", Short: "Run independent test shards across compatible builders", Args: cobra.MinimumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		if len(shards) == 0 || !slices.Contains(args[1:], "{}") {
+	cmd := &cobra.Command{Use: "shard (--discover | --shard VALUE ...) -- command [args...]", Short: "Run independent test shards across compatible builders", Args: cobra.MinimumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		if discover && len(shards) > 0 {
+			return fmt.Errorf("choose --discover or --shard")
+		}
+		if !discover && (len(shards) == 0 || !slices.Contains(args[1:], "{}")) {
 			return fmt.Errorf("supply --shard VALUE and a standalone {} argument")
 		}
 		cwd, err := os.Getwd()
@@ -154,49 +159,92 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		g := &graphPlan{}
-		candidates := map[int][]shardHost{}
-		for i, value := range shards {
+		if discover {
+			return discoverShards(cmd, c, p, hosts, args, plan)
+		}
+		var groups []discovery.Group
+		for _, value := range shards {
 			argv := slices.Clone(args)
 			for j, arg := range argv {
 				if arg == "{}" {
 					argv[j] = value
 				}
 			}
-			g.Tasks = append(g.Tasks, graphTask{Argv: argv, Dir: p.Source.Dir, group: i})
-			g.order = append(g.order, i)
-			candidates[i] = hosts
+			groups = append(groups, discovery.Group{Argv: argv})
 		}
-		var mu sync.Mutex
-		results := runBatch(cmd, p.Root, g, candidates, func(i int, h shardHost) shardResult {
-			child := &cobra.Command{}
-			child.SetContext(cmd.Context())
-			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
-			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
-			var result shardResult
-			opts := runOptions{snapshot: p, result: &result.run, noArtifacts: true}
-			result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
-			return result
-		})
-		var failure error
-		for i, r := range results {
-			cmd.PrintErrf("shard %d  %s  %s", i+1, r.run.Status, r.run.Builder)
-			if r.run.ID != 0 {
-				cmd.PrintErrf(" #%d", r.run.ID)
-			}
-			if r.err != nil {
-				cmd.PrintErrf("  %v", r.err)
-				if failure == nil {
-					failure = r.err
-				}
-			}
-			cmd.PrintErrln()
-		}
-		return failure
+		return runGroups(cmd, c, p, hosts, groups, plan)
 	}}
+	cmd.Flags().BoolVar(&discover, "discover", false, "discover independent test groups on the builder")
+	cmd.Flags().BoolVar(&plan, "plan", false, "show proposed shards without executing tests")
 	cmd.Flags().StringArrayVar(&shards, "shard", nil, "replace {} with this exact argument (repeatable)")
 	cmd.Flags().StringArrayVar(&requires, "requires", nil, "additional required PATH tool (repeatable)")
 	cmd.Flags().StringVar(&platform, "platform", "", "required OS/architecture, e.g. linux/amd64")
 	balanceFlags(cmd)
 	return cmd
+}
+
+func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts []shardHost, groups []discovery.Group, plan bool) error {
+	g := &graphPlan{}
+	candidates := map[int][]shardHost{}
+	for i, group := range groups {
+		g.Tasks = append(g.Tasks, graphTask{ID: group.ID, Argv: group.Argv, Dir: p.Source.Dir, group: i})
+		g.order = append(g.order, i)
+		candidates[i] = hosts
+	}
+	if plan {
+		return showShardPlan(cmd, p.Root, baseline(g, candidates))
+	}
+	var mu sync.Mutex
+	results := runBatch(cmd, p.Root, g, candidates, func(i int, h shardHost) shardResult {
+		child := &cobra.Command{}
+		child.SetContext(cmd.Context())
+		child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
+		child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
+		var result shardResult
+		opts := runOptions{snapshot: p, result: &result.run, noArtifacts: true}
+		result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
+		return result
+	})
+	var failure error
+	for i, r := range results {
+		cmd.PrintErrf("shard %d  %s  %s", i+1, r.run.Status, r.run.Builder)
+		if groups[i].ID != "" {
+			cmd.PrintErrf("  %s", groups[i].ID)
+		}
+		if r.run.ID != 0 {
+			cmd.PrintErrf(" #%d", r.run.ID)
+		}
+		if r.err != nil {
+			cmd.PrintErrf("  %v", r.err)
+			if failure == nil {
+				failure = r.err
+			}
+		}
+		cmd.PrintErrln()
+	}
+	return failure
+}
+
+func showShardPlan(cmd *cobra.Command, root string, s schedule) error {
+	enabled, _ := cmd.Flags().GetBool("balance")
+	d, cost := s.plan(cmd.Context(), root, enabled)
+	cmd.Printf("schedule: %s\n", d.reason)
+	for _, i := range d.order {
+		task := s.graph.Tasks[i]
+		cmd.Printf("shard %d", i+1)
+		if task.ID != "" {
+			cmd.Printf(" %s", task.ID)
+		}
+		for _, h := range s.hosts[task.group] {
+			if d.only != "" && d.only != h.name {
+				continue
+			}
+			cmd.Printf(" %s", h.name)
+			if cost != nil && cost[i][h.name].Samples > 0 {
+				cmd.Printf("~%s", duration(cost[i][h.name].Total))
+			}
+		}
+		cmd.Println()
+	}
+	return cmd.Context().Err()
 }
