@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	scale       *config.Policy
 	lease       *lease
 	platform    string
 	tools       []string
@@ -97,6 +98,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 				return remote.SSH{Host: b.Host, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
+			if opts.scale != nil && overflowReason(opts.scale.Autoscaling, project, requirements, outputs) == "" {
+				client.Overflow = autoOverflow(*opts.scale, run.ID, name, builder.Fallback, requirements)
+			}
 			var fallback *remote.Fallback
 			if name := fallbackName(builder, outputs); name != "" {
 				fallback = &remote.Fallback{Name: name, Client: connect(alternate), MaxJobs: alternate.JobLimit()}

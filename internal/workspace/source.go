@@ -64,6 +64,7 @@ func (r Requirements) With(platform string, tools []string) (Requirements, error
 }
 
 type Project struct {
+	Autoscaling  struct{ Enabled *bool }
 	Requirements Requirements
 	Root         string   `toml:"-"`
 	Source       Manifest `toml:"-"`

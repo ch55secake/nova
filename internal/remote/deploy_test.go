@@ -21,8 +21,8 @@ func localSSH(t testing.TB) SSH {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	script := `#!/bin/sh
-while [ "$#" -gt 0 ] && [ "$1" != test ] && [ "$1" != other ]; do shift; done
-if [ "$1" = other ]; then export HOME="$HOME-other"; fi
+while [ "$#" -gt 0 ] && [ "$1" != test ] && [ "$1" != other ] && [ "$1" != vm ]; do shift; done
+if [ "$1" = other ] || [ "$1" = vm ]; then export HOME="$HOME-$1"; fi
 shift
 cd "$HOME" || exit 1
 if [ "$1" = rsync ]; then exec "$@"; fi

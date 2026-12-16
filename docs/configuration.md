@@ -224,8 +224,8 @@ project requirements and artifact rules. No persistent registration is needed.
 and even after failed creation. Creation has a ten-minute timeout and cleanup
 has an independent two-minute timeout. Use a provider-side expiry to reclaim
 leases after a client crash. Cleanup errors include the lease ID and preserve
-an earlier workload failure. Only `--provision` starts a lease; project files,
-queue pressure and connection failures cannot trigger provisioning.
+an earlier workload failure. By default only `--provision` starts a lease.
+Automatic overflow requires a separate user policy and a reusable provider.
 
 ### Reusable builders
 
@@ -251,6 +251,64 @@ finishes, including on failure or cancellation. No local daemon is required.
 other nonzero status for an error. Only confirmed expiry allows replacement.
 Nova runs `destroy` to clean up expired or incomplete leases before replacing
 them. Session metadata lives under `~/.nova/providers/NAME/`.
+
+### Queue overflow
+
+To measure demand without calling any provider hooks, add this to the user's
+`policy.toml` alongside a warm provider. Change `observe_only` to `false`
+to permit automatic VM starts and source transfers to that provider.
+
+```toml
+[autoscaling]
+enabled = true
+observe_only = true
+provider = "sandbox"
+platform = "linux/amd64"
+min_queued = 2
+pressure_duration = "15s"
+max_wait = "45s"
+max_instances = 1
+max_starts_per_day = 5
+```
+
+Only ordinary runs (including agent builds) participate. Explicit builder
+pins, artifact retrieval, explicit provisioning and conflicting platform
+requirements bypass overflow. Set `[autoscaling]` with `enabled = false`
+in a project's `nova.toml` to veto automatic cloud use. Project settings
+cannot enable it. Use only for projects trusted to share a cloud builder.
+
+Nova waits for a busy reservation and tries the direct fallback first. If
+neither can take the job, a warm VM can compete immediately. A cold start
+requires two eligible jobs waiting on the same builder pair for 15 seconds,
+or one waiting 45 seconds, with the example limits. Connectivity failure
+alone is not queue pressure. The time limits start at confirmed contention,
+not at CLI launch. No background process runs between builds.
+
+When at least three successful execution times for this exact command,
+checkout and directory and three provider provisioning times are known,
+Nova compares the medians of up to nine recent samples each. Jobs shorter
+than a cold start defer that trigger until `max_wait`. This is a heuristic,
+not a prediction of when another builder will finish.
+
+The provider shares one VM across concurrent clients on this account,
+including explicit leases. The only supported `max_instances` is 1.
+The automatic attempt budget is per provider in local history, resets at
+UTC midnight, and includes failed and cancelled creates. It does not cap
+manual starts, VM hours or charges. Keep history intact to retain the count.
+The permanent reservations stay live during provisioning. The first ready
+slot wins; only the winner receives the file inventory. Provider failures
+leave the permanent queue intact. Execution failures are never retried.
+
+```sh
+nova explain -- cargo test          # eligibility and thresholds, offline
+nova providers status               # inspect the configured overflow lease
+nova stats --autoscaling --since 24h
+```
+
+Stats count waiting builds, not unique bursts. Observe-only counts show
+threshold crossings per build, not billable starts. Overflow wins count
+dispatches, including failed workloads. Use `nova history -b ephemeral:sandbox`
+for build results; it includes explicitly provisioned jobs too.
 
 The optional [Boat adapter](../contrib/providers/boat.py) needs Python 3.9+,
 the authenticated `boat` CLI on PATH (or `BOAT_BIN`), curl and OpenSSH.

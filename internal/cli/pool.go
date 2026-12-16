@@ -21,7 +21,8 @@ import (
 type pool struct {
 	lease
 	hooks
-	dir string
+	dir          string
+	beforeCreate func(context.Context) error
 }
 
 type sessionState struct {
@@ -31,7 +32,7 @@ type sessionState struct {
 }
 
 func (l lease) pool(h hooks) pool {
-	return pool{l, h, filepath.Join(h.home, ".nova", "providers", l.provider)}
+	return pool{lease: l, hooks: h, dir: filepath.Join(h.home, ".nova", "providers", l.provider)}
 }
 
 func (p pool) locked(ctx context.Context, fn func(sessionState) error) error {
@@ -166,6 +167,11 @@ func (p pool) acquire(ctx context.Context, s sessionState) (sessionState, error)
 			return s, err
 		}
 	}
+	if p.beforeCreate != nil {
+		if err := p.beforeCreate(ctx); err != nil {
+			return s, err
+		}
+	}
 	// Persist before create. If interrupted, the next client will dispose of
 	// this incomplete lease by its original ID before creating a replacement.
 	s = sessionState{ID: newLeaseID()}
@@ -233,6 +239,11 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 		stop()
 		<-done
 		_, _ = io.Copy(p.diag, &warnings)
+		if p.beforeCreate != nil && ctx.Err() != nil {
+			// A losing speculative reservation must not extend idle lifetime.
+			_ = use.Close()
+			return
+		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		defer func() { _ = use.Close() }()

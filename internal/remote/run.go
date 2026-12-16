@@ -28,6 +28,7 @@ type Streams struct {
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
 func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams, fallback *Fallback) (int, error) {
+	overflow := s.Overflow
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
@@ -35,6 +36,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
 		s = fallback.Client
+		s.Overflow = overflow
 		deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		d, err = s.Deploy(deployCtx)
@@ -73,19 +75,19 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 	}
 	if chosen.offer == worker.Busy {
 		started := time.Now()
-		if fallback == nil {
-			err = chosen.waitForSlot()
-		} else {
-			otherCtx, stop := context.WithCancel(ctx)
-			defer stop()
-			chosen, err = chosen.compete(otherCtx, stop, func() (*session, error) {
-				return fallback.open(otherCtx, s.Stderr, req)
-			})
-		}
+		var release func()
+		var cloud string
+		chosen, cloud, release, err = chosen.reserve(ctx, fallback, s.Overflow, func(ctx context.Context, f Fallback) (*session, error) {
+			return f.open(ctx, s.Stderr, req)
+		})
+		defer release()
 		if err != nil {
 			return 0, chosen.finish(err)
 		}
-		if fallback != nil && chosen.req.Fallback {
+		if cloud != "" {
+			run.Builder, run.Platform = cloud, chosen.platform
+			run.Queue = time.Since(started)
+		} else if fallback != nil && chosen.req.Fallback {
 			run.Builder, run.Platform = fallback.Name, chosen.platform
 			run.Queue = time.Since(started)
 		}

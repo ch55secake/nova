@@ -15,12 +15,15 @@ import (
 
 func statsCommand(builder *string) *cobra.Command {
 	var filter history.Filter
-	var sessions bool
+	var sessions, autoscaling bool
 	cmd := &cobra.Command{
 		Use:   "stats [flags] [-- command [args...]]",
 		Short: "Summarize build outcomes and successful timings by builder",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filter.Builder, filter.Argv = *builder, args
+			if autoscaling {
+				return scaleStats(cmd, filter)
+			}
 			if sessions {
 				observations, err := history.Observations(filter, false)
 				if err != nil {
@@ -55,6 +58,8 @@ func statsCommand(builder *string) *cobra.Command {
 	cmd.Flags().SetInterspersed(false)
 	sinceFlag(cmd, &filter)
 	cmd.Flags().BoolVar(&sessions, "sessions", false, "group observed builds and local decisions by agent session")
+	cmd.Flags().BoolVar(&autoscaling, "autoscaling", false, "show queue pressure and provider usage")
+	cmd.MarkFlagsMutuallyExclusive("sessions", "autoscaling")
 	cmd.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
 	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 100, "maximum number of matching builds across all builders")
 	return cmd

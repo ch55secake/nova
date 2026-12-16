@@ -121,6 +121,19 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 			mode = "preferred"
 		}
 		d.field("Primary", candidate(name, req.Platform)+" ("+mode+")")
+		if a := c.Policy.Autoscaling; a.Enabled {
+			reason := overflowReason(a, project, req, outputs)
+			if mode == "pinned" {
+				reason = "disabled by builder pin"
+			}
+			if reason == "" {
+				reason = fmt.Sprintf("%s (%s), %d queued for %s or wait %s, %d starts/day", a.Provider, a.Platform, a.MinQueued, a.Pressure, a.MaxWait, a.Daily)
+				if a.Observe {
+					reason += " (observe only)"
+				}
+			}
+			d.field("Autoscaling", reason)
+		}
 		fallback := fallbackName(b, outputs)
 		switch {
 		case fallback != "":

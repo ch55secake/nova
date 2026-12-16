@@ -15,6 +15,7 @@ import (
 )
 
 type SSH struct {
+	Overflow     Overflow
 	Storage      config.Storage
 	Requirements workspace.Requirements
 	Host         string

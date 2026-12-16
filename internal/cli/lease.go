@@ -61,7 +61,19 @@ func newLeaseID() string { return "nova-" + strings.ToLower(rand.Text()) }
 func providersCommand(c *config.Config) *cobra.Command {
 	group := &cobra.Command{Use: "providers", Short: "Manage reusable provider builders"}
 	for _, action := range []string{"status", "stop"} {
-		group.AddCommand(&cobra.Command{Use: action + " NAME", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		use, validate := action+" NAME", cobra.ExactArgs(1)
+		if action == "status" {
+			use, validate = "status [NAME]", cobra.MaximumNArgs(1)
+		}
+		group.AddCommand(&cobra.Command{Use: use, Args: validate, RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				a := c.Policy.Autoscaling
+				if !a.Enabled {
+					return fmt.Errorf("autoscaling disabled; specify a provider name")
+				}
+				cmd.Printf("Autoscaling: %s, %d queued for %s or wait %s, %d starts/day, observe only: %t\n", a.Provider, a.MinQueued, a.Pressure, a.MaxWait, a.Daily, a.Observe)
+				args = []string{a.Provider}
+			}
 			l := lease{policy: c.Policy, provider: args[0]}
 			h, err := l.hooks(cmd.ErrOrStderr())
 			if err != nil {
