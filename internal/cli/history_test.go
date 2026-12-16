@@ -5,7 +5,37 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ch55secake/nova/internal/build"
+	"github.com/ch55secake/nova/internal/history"
 )
+
+func TestProfileHistory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	store, err := history.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	for i, spans := range [][]build.Span{
+		{{ID: 1, Stage: "link", Duration: time.Millisecond, Estimate: time.Second, After: []int{}}},
+		nil,
+	} {
+		r := build.Run{Started: time.Now(), Profile: true, Spans: spans, Execution: time.Second, Status: "succeeded"}
+		if err := store.Save(&r); err != nil {
+			t.Fatal(err)
+		}
+		out, err := run(filepath.Join(home, "config.toml"), "history", "show", []string{"1", "2"}[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && (!strings.Contains(out, "Critical path: 1ms (declared spans [1])") || !strings.Contains(out, "measured 1ms estimate 1s")) || i == 1 && !strings.Contains(out, "opaque execution") {
+			t.Fatalf("profile: %s", out)
+		}
+	}
+}
 
 func TestHistory(t *testing.T) {
 	home := t.TempDir()

@@ -35,6 +35,23 @@ func TestExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("profile side channel", func(t *testing.T) {
+		for _, data := range []string{`[{"id":1,"stage":"test","duration_ns":1,"after":[]}]`, `[{"secret":"sensitive"}]`, ""} {
+			var stdout, stderr, diag bytes.Buffer
+			client := client
+			client.Stderr = &diag
+			req := worker.Request{Protocol: worker.Protocol, Profile: true, MaxJobs: 1,
+				Source: workspace.Manifest{ID: strings.Repeat("a", 64), Dir: "."},
+				Argv:   []string{"sh", "-c", `printf '%s' "$1" > "$NOVA_PROFILE"; printf out; printf err >&2; exit 7`, "_", data}}
+			r := &build.Run{Profile: true, Started: time.Now(), Root: t.TempDir()}
+			code, err := client.schedule(t.Context(), d, req, r, Streams{&stdout, &stderr}, nil)
+			invalid := strings.Contains(data, "secret")
+			if err != nil || code != 7 || stdout.String() != "out" || stderr.String() != "err" || strings.Contains(diag.String(), "secret") || strings.Contains(diag.String(), "sensitive") || strings.Contains(diag.String(), "invalid timing") != invalid || (len(r.Spans) == 1) != (data != "" && !invalid) {
+				t.Fatalf("code %d err %v streams %q %q diagnostics %q spans %+v", code, err, stdout.String(), stderr.String(), diag.String(), r.Spans)
+			}
+		}
+	})
+
 	t.Run("binary output and status", func(t *testing.T) {
 		client := client
 		var stdout, stderr bytes.Buffer

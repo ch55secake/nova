@@ -1,0 +1,117 @@
+# Build profiles
+
+`nova run --profile -- COMMAND` opts a single command into span collection.
+Find its ID in `nova history` and run `nova history show ID`. The report is
+local and works after the builder disconnects. Queue, sync, execution,
+retrieval and total remain the measured build timings. A command without
+instrumentation has one opaque execution interval. Nova never parses logs
+to guess what the command did.
+
+## Adapter contract
+
+When `NOVA_PROFILE` is set, write one JSON array **in place** to that
+precreated private file before exiting. Coordinate parallel producers in
+the adapter. Use one monotonic clock with zero at adapter start. Example:
+
+```json
+[
+  {"id":1,"stage":"build","start_ns":0,"duration_ns":9000000},
+  {"id":2,"parent":1,"stage":"compile","start_ns":0,"duration_ns":5000000,"after":[]},
+  {"id":3,"parent":1,"stage":"compile","start_ns":0,"duration_ns":6000000,"after":[]},
+  {"id":4,"parent":1,"stage":"link","start_ns":6000000,"duration_ns":3000000,"estimate_ns":4000000,"after":[2,3]}
+]
+```
+
+Covered time is the union of intervals (9 ms). The longest declared chain
+is 3 → 4 (9 ms). Its weight is measured work on that chain, excluding
+gaps. Neither the enclosing build nor the 4 ms estimate adds to it.
+Independent spans can overlap. Coverage excludes gaps and may be shorter
+than worker execution, which includes process startup.
+
+- Use unique positive integer IDs, nonnegative offsets (default zero),
+  positive measured durations and optional nonnegative estimates, all in
+  integer nanoseconds. Intervals must fit inside execution.
+- `parent` identifies a strictly enclosing interval. `after: []` declares a
+  dependency root. List only declared predecessors that finished by this
+  span's start. Omitted or null `after` means unknown ordering; these spans
+  count toward coverage only. With no declared nodes the path is unknown.
+- Stages: `setup`, `generate`, `build`, `compile`, `link`, `lint`, `test`,
+  `package`, `other`. Use numeric IDs unrelated to workload data. No labels,
+  commands, environment, paths or log fields are accepted. Ordinary command
+  history and `--compact` logs have their usual independent retention.
+- Limit: 1 MiB and 4,096 spans. Invalid reports produce a generic diagnostic
+  and opaque timing without changing the command result. The worker removes
+  the file on return. With profiling off Nova creates no timing file and
+  stores no profile row.
+
+## Reproduce the baseline
+
+Keep the revision, toolchain, platform, builder, input files, concurrency
+and cache policy fixed for comparisons. Record competing load and check
+success and equivalent outputs first. Run from the respective project roots:
+
+```sh
+nova bench --count 3 --edit cmd/nova/main.go --target-env GOCACHE \
+  --toolchain 'go version' -- go build -o /dev/null ./cmd/nova
+nova bench --count 3 --edit apps/cli/src/main.rs --target-env CARGO_TARGET_DIR \
+  --toolchain 'nix develop -c rustc -Vv' -- nix develop -c cargo build --quiet --locked -p caelum-cli
+```
+
+Each round starts with empty tool outputs, repeats unchanged, then appends
+a newline remotely. Dependency downloads and OS caches can stay warm.
+Queue and sync occur once per series. For concurrency, launch two copies of
+`nova run --profile -- go build -o /dev/null ./cmd/nova` simultaneously
+from the same checkout. Record both IDs; use earliest start to latest finish
+for pair wall time. Sum execution only as worker occupancy, never as CPU
+time or pair latency. Repeat without `--profile` for a matched comparison.
+
+To isolate worker overhead, including process startup, file handling and
+event encoding but excluding SSH and client history:
+
+```sh
+nova go test ./internal/worker -run '^$' -bench '^BenchmarkProfile$' \
+  -benchmem -benchtime=250x -count=5
+```
+
+For the pre-change control copy `internal/worker/profile_test.go` to the
+base revision, remove the `req.Profile` assignment and select
+`-bench '^BenchmarkProfile$/off'`.
+
+## Baseline, 2026-12-16
+
+Medians in seconds across three rounds, with unrelated work on the fleet.
+The series started together on different platforms. Compare within rows.
+
+| Workload | Cold | Warm | Edited | Series wall | Queue | Sync | Uploaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nova `06f3af6`, Go 1.26.8 linux/amd64 | 15.713 | 0.621 | 0.669 | 56.677 | 0.832 | 0.249 | 61,128 B |
+| Caelum CLI `c350bf24`, rustc 1.95.0 darwin/arm64 | 58.145 | 0.683 | 0.927 | 216.257 | <0.001 | 0.905 | 2,255 B |
+
+Worker execution was 55.355 s and 215.049 s respectively, including
+setup (the Rust toolchain probe fetched Nix paths). Neither series
+retrieved artifacts. Cold output reconstruction dominated both series;
+the edits cost little relative to starting over. Warm Go varied from
+0.609 to 3.395 s. These are builds, not full test suites. Neither compiler
+cache hit counts nor CPU-seconds were measured.
+
+Two simultaneous profiled Nova builds on darwin/arm64 with this change
+and no adapter took 13.931 and 27.846 s (about 27.85 s pair wall).
+Queue was 12.352 and 26.950 s, sync 94 and 92 ms, uploads 3,730 and
+659 B, execution 1.181 and 0.523 s (1.704 worker-seconds combined).
+Both returned opaque execution. Under this load, waiting for a slot
+dominated latency. All four builds used permanent builders; fleet-wide
+VM starts cannot be attributed from these timings.
+
+Linux/amd64 worker benchmark medians (five samples of 250 launches):
+
+| Mode | ms/command | allocations/command |
+| --- | ---: | ---: |
+| Before (`06f3af6`) | 1.328 | 94 |
+| Disabled | 0.791 | 94 |
+| Enabled, empty | 1.360 | 107 |
+| Enabled, one span | 1.669 | 124 |
+
+The disabled samples ranged from 0.588 to 1.176 ms under varying load;
+the control overlapped part of the run. Treat the differences as noisy
+observations, not an isolated speedup or a fixed per-command penalty.
+Disabled collection showed no median allocation increase.

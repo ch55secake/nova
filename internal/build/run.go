@@ -25,6 +25,8 @@ type Artifact struct {
 }
 
 type Run struct {
+	Profile    bool
+	Spans      []Span
 	Session    string
 	CacheHit   *bool
 	Bench      *Benchmark

@@ -89,6 +89,9 @@ In a terminal, `nova history` fits the available width. Use `nova history show I
 for the full command. Set `NO_COLOR=1` to disable color. Redirected output stays
 plain and unabridged.
 
+Use `nova run --profile -- COMMAND` and `nova history show ID` to inspect
+[tool timings and the declared critical path](docs/profiling.md).
+
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
 [Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
