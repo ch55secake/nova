@@ -56,6 +56,11 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	// -c catches same-size edits within one timestamp tick.
 	for files := req.Source.Files; len(files) > 0; {
 		args := []string{"-lptcR", "--stats", "-e", transferSSH}
+		// Only private snapshots can contain verified directory outputs.
+		// Never recurse into a live checkout and bypass its exclusions.
+		if req.Source.Snapshot != "" {
+			args = append(args, "-r")
+		}
 		for size := 0; len(files) > 0 && size < 128*1024; {
 			args = append(args, "./"+files[0])
 			size += len(files[0]) + 16
@@ -63,6 +68,9 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 		}
 		rsync := exec.CommandContext(ctx, "rsync", append(args, dest)...)
 		rsync.Dir = run.Root
+		if req.Source.Snapshot != "" {
+			rsync.Dir = req.Source.Snapshot
+		}
 		rsync.Stderr = s.Stderr
 		if err := transfer(rsync, &run.Upload); err != nil {
 			return fmt.Errorf("sync files to %s: %w", s.Host, err)

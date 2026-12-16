@@ -19,6 +19,7 @@ import (
 // Manifest is the source inventory for one invocation. Only the opaque ID,
 // never the client's absolute paths, is used to name remote directories.
 type Manifest struct {
+	Snapshot   string   `json:"-"` // private graph file tree; Git objects still come from the checkout
 	Disposable bool     `json:"disposable,omitempty"`
 	CacheProbe string   `json:"cache_probe,omitempty"`
 	ID         string   `json:"id"`

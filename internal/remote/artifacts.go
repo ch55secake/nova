@@ -41,8 +41,8 @@ func lockDestination(ctx context.Context, root *os.Root) (*os.File, error) {
 	}
 }
 
-func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths []string) error {
-	local, err := os.OpenRoot(run.Root)
+func (s SSH) retrieveInto(ctx context.Context, run *build.Run, source string, paths []string, dest string) error {
+	local, err := os.OpenRoot(dest)
 	if err != nil {
 		return fmt.Errorf("open artifact destination: %w", err)
 	}
@@ -61,7 +61,7 @@ func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths 
 	// Stage on the destination filesystem so interrupted transfers never
 	// truncate an existing binary. Only the workspace ID enters the SSH
 	// command; artifact names travel as a NUL-delimited list on stdin.
-	stage, err := os.MkdirTemp(run.Root, ".nova-artifacts-")
+	stage, err := os.MkdirTemp(dest, ".nova-artifacts-")
 	if err != nil {
 		return fmt.Errorf("stage artifacts: %w", err)
 	}
@@ -88,6 +88,37 @@ func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths 
 		}
 		sizes[path] = size
 	}
+	if err := installArtifacts(ctx, local, stage, paths); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		run.Artifacts = append(run.Artifacts, build.Artifact{Path: path, Size: sizes[path]})
+	}
+	return nil
+}
+
+// PublishGraph installs only declared outputs from a private staging directory
+// inside the checkout, after the entire graph succeeds.
+func PublishGraph(ctx context.Context, root, stage string, paths []string) error {
+	local, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = local.Close() }()
+	lock, err := lockDestination(ctx, local)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	for _, path := range paths {
+		if err := workspace.CheckArtifact(local, path, false); err != nil {
+			return err
+		}
+	}
+	return installArtifacts(ctx, local, stage, paths)
+}
+
+func installArtifacts(ctx context.Context, local *os.Root, stage string, paths []string) error {
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -98,7 +129,6 @@ func (s SSH) retrieve(ctx context.Context, run *build.Run, source string, paths 
 		if err := publish(local, filepath.Join(filepath.Base(stage), path), path); err != nil {
 			return fmt.Errorf("install artifact %q: %w", path, err)
 		}
-		run.Artifacts = append(run.Artifacts, build.Artifact{Path: path, Size: sizes[path]})
 	}
 	return nil
 }

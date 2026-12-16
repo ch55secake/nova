@@ -1,0 +1,200 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"io/fs"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/ch55secake/nova/internal/remote"
+	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/pelletier/go-toml/v2"
+)
+
+type graphTask struct {
+	ID              string
+	Argv            []string
+	Dir             string
+	Depends         []string
+	Inputs, Outputs []string
+	Requirements    workspace.Requirements
+	Portable        bool
+
+	deps  []int
+	group int
+}
+
+type graphPlan struct {
+	Tasks   []graphTask
+	order   []int
+	outputs []string
+}
+
+func within(path, parent string) bool {
+	return path == parent || strings.HasPrefix(path, parent+"/")
+}
+
+func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
+	var g graphPlan
+	if err := toml.NewDecoder(in).DisallowUnknownFields().Decode(&g); err != nil {
+		return nil, fmt.Errorf("parse graph: %w", err)
+	}
+	if len(g.Tasks) == 0 {
+		return nil, fmt.Errorf("expected at least one [[tasks]] entry")
+	}
+	ids := map[string]int{}
+	validID := regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		if _, ok := ids[t.ID]; ok || !validID.MatchString(t.ID) {
+			return nil, fmt.Errorf("invalid or duplicate task ID %q", t.ID)
+		}
+		ids[t.ID] = i
+		if len(t.Argv) == 0 || t.Argv[0] == "" || strings.ContainsRune(strings.Join(t.Argv, ""), 0) {
+			return nil, fmt.Errorf("task %s: invalid argv", t.ID)
+		}
+		if t.Dir == "" {
+			t.Dir = "."
+		}
+		for _, path := range slices.Concat([]string{t.Dir}, t.Inputs, t.Outputs) {
+			if !fs.ValidPath(path) || strings.ContainsRune(path, 0) || strings.Contains(strings.ToLower("/"+path+"/"), "/.git/") {
+				return nil, fmt.Errorf("task %s: invalid project path %q", t.ID, path)
+			}
+		}
+		for _, path := range t.Outputs {
+			if path == "." || strings.HasPrefix(path, ".nova-artifacts-") {
+				return nil, fmt.Errorf("invalid output %q", path)
+			}
+			for _, other := range g.outputs {
+				a, b := strings.ToLower(path), strings.ToLower(other)
+				if within(a, b) || within(b, a) {
+					return nil, fmt.Errorf("conflicting outputs %q and %q", path, other)
+				}
+			}
+			for _, name := range p.Source.Files {
+				a, b := strings.ToLower(name), strings.ToLower(path)
+				if within(a, b) || within(b, a) {
+					return nil, fmt.Errorf("output %q overlaps source %q; exclude generated files from sync", path, name)
+				}
+			}
+			g.outputs = append(g.outputs, path)
+		}
+	}
+	if err := g.resolve(p, ids); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+func (g *graphPlan) resolve(p *workspace.Project, ids map[string]int) error {
+	// Non-portable edges form undirected placement groups. Resolve the
+	// entire group before dispatch, including requirements of later joins.
+	neighbors := make([][]int, len(g.Tasks))
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		for _, id := range t.Depends {
+			j, ok := ids[id]
+			if !ok {
+				return fmt.Errorf("task %s: missing dependency %q", t.ID, id)
+			}
+			if slices.Contains(t.deps, j) {
+				return fmt.Errorf("task %s: duplicate dependency %q", t.ID, id)
+			}
+			t.deps = append(t.deps, j)
+			if !g.Tasks[j].Portable {
+				neighbors[i] = append(neighbors[i], j)
+				neighbors[j] = append(neighbors[j], i)
+			}
+		}
+		for _, path := range t.Inputs {
+			found := path == "." || slices.ContainsFunc(p.Source.Files, func(name string) bool { return within(name, path) })
+			for _, j := range t.deps {
+				found = found || slices.Contains(g.Tasks[j].Outputs, path)
+			}
+			if !found {
+				return fmt.Errorf("task %s: input %q absent from snapshot and direct dependencies", t.ID, path)
+			}
+		}
+		t.group = -1
+	}
+	if err := g.topologicalOrder(); err != nil {
+		return err
+	}
+	return g.placement(p.Requirements, neighbors)
+}
+
+func (g *graphPlan) topologicalOrder() error {
+	seen := make([]bool, len(g.Tasks))
+	active := make([]bool, len(g.Tasks))
+	var visit func(int) error
+	visit = func(i int) error {
+		if active[i] {
+			return fmt.Errorf("dependency cycle at task %s", g.Tasks[i].ID)
+		}
+		if seen[i] {
+			return nil
+		}
+		active[i] = true
+		for _, j := range g.Tasks[i].deps {
+			if err := visit(j); err != nil {
+				return err
+			}
+		}
+		seen[i], active[i] = true, false
+		g.order = append(g.order, i)
+		return nil
+	}
+	for i := range g.Tasks {
+		if err := visit(i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *graphPlan) placement(base workspace.Requirements, neighbors [][]int) error {
+	for i := range g.Tasks {
+		if g.Tasks[i].group >= 0 {
+			continue
+		}
+		req := base
+		group := []int{i}
+		g.Tasks[i].group = i
+		for k := 0; k < len(group); k++ {
+			t := g.Tasks[group[k]]
+			tools := t.Requirements.Tools
+			if !strings.Contains(t.Argv[0], "/") {
+				tools = append(slices.Clone(tools), t.Argv[0])
+			}
+			var err error
+			req, err = req.With(t.Requirements.Platform, tools)
+			if err != nil {
+				return fmt.Errorf("task %s: %w", t.ID, err)
+			}
+			for _, j := range neighbors[group[k]] {
+				if g.Tasks[j].group < 0 {
+					g.Tasks[j].group = i
+					group = append(group, j)
+				}
+			}
+		}
+		slices.Sort(req.Tools)
+		req.Tools = slices.Compact(req.Tools)
+		if err := remote.ValidateRequirements(req); err != nil {
+			return fmt.Errorf("task %s: %w", g.Tasks[i].ID, err)
+		}
+		for _, j := range group {
+			g.Tasks[j].Requirements = req
+		}
+	}
+	return nil
+}
+
+func (g *graphPlan) explain(out io.Writer) {
+	for _, i := range g.order {
+		t := g.Tasks[i]
+		_, _ = fmt.Fprintf(out, "%s: %s (dir %q, after %v, group %s, portable %t)\n  inputs %q outputs %q platform %q tools %q\n", t.ID, commandLine(t.Argv), t.Dir, t.Depends, g.Tasks[t.group].ID, t.Portable, t.Inputs, t.Outputs, t.Requirements.Platform, t.Requirements.Tools)
+	}
+}
