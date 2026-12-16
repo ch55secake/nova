@@ -98,11 +98,27 @@ func TestLegacySessionHistory(t *testing.T) {
 	if err := s.Save(&r); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec("DELETE FROM build_sessions"); err != nil {
+		t.Fatal(err)
+	}
+	current := build.Run{Started: r.Started.Add(time.Second), Status: "succeeded"}
+	if err := s.Save(&current); err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := Observations(Filter{Limit: 2}, false)
+	if err != nil || len(mixed) != 2 || mixed[0].Session != "unknown" || mixed[1].Session != "legacy" {
+		t.Fatalf("mixed: %+v %v", mixed, err)
+	}
+	for _, e := range mixed {
+		if detail, err := s.Get(e.ID); err != nil || detail.Session != e.Session {
+			t.Fatalf("detail: %+v %v", detail, err)
+		}
+	}
 	if _, err := s.db.Exec("DROP TABLE build_sessions; DROP TABLE local_routes"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Observations(Filter{Limit: 1}, false)
-	if err != nil || len(got) != 1 || got[0].Session != "unknown" || got[0].CacheHit != nil {
+	if err != nil || len(got) != 1 || got[0].Session != "legacy" || got[0].CacheHit != nil {
 		t.Fatalf("legacy: %+v %v", got, err)
 	}
 }

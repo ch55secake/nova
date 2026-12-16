@@ -14,6 +14,28 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func sinceFlag(cmd *cobra.Command, f *history.Filter) {
+	value := cmd.Flags().String("since", "", "include starts since a duration (24h), local date (YYYY-MM-DD) or RFC3339 timestamp")
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		if !cmd.Flags().Changed("since") {
+			return nil
+		}
+		if t, err := time.ParseInLocation(time.DateOnly, *value, time.Local); err == nil {
+			f.Since = t
+		} else if t, err := time.Parse(time.RFC3339Nano, *value); err == nil {
+			f.Since = t
+		} else if d, err := time.ParseDuration(*value); err == nil && d > 0 {
+			f.Since = time.Now().Add(-d)
+		} else {
+			return fmt.Errorf("invalid --since: use a positive duration like 24h, YYYY-MM-DD or an RFC3339 timestamp")
+		}
+		if !time.Unix(0, f.Since.UnixNano()).Equal(f.Since) {
+			return fmt.Errorf("--since is outside the supported history range")
+		}
+		return nil
+	}
+}
+
 func recentBuilds(filter history.Filter) ([]build.Run, error) {
 	if filter.Limit < 1 {
 		return nil, fmt.Errorf("--limit must be positive")
@@ -60,6 +82,7 @@ func historyCommand(builder *string) *cobra.Command {
 			return w.Flush()
 		},
 	}
+	sinceFlag(list, &filter)
 	list.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
 	list.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "maximum number of builds to show")
 	list.AddCommand(&cobra.Command{

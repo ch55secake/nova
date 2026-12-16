@@ -13,6 +13,7 @@ import (
 	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/remote"
 	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 )
 
@@ -149,10 +150,21 @@ func (opts runOptions) workload(project *workspace.Project, argv []string) ([]st
 	return outputs, req, err
 }
 
+func buildOrigin(terminal bool) string {
+	if id := history.SessionID(); id != "" {
+		return id
+	}
+	if terminal && os.Getenv("CI") == "" {
+		return "manual"
+	}
+	return "unknown"
+}
+
 // Save each transition before publishing it so an event's build ID can be
 // looked up immediately, even while the command is still running.
 func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(remote.Streams) error) error {
-	run.Session = history.SessionID()
+	in, ok := cmd.InOrStdin().(*os.File)
+	run.Session = buildOrigin(ok && term.IsTerminal(in.Fd()))
 	streams := remote.Streams{Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
 	var events *eventStream
 	if opts.json {

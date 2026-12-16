@@ -194,10 +194,9 @@ func (s *Store) Save(r *build.Run) error {
 			return err
 		}
 	}
-	if r.Session != "" || r.CacheHit != nil {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
-			return err
-		}
+	// Even an unknown origin has a record. Only older writers omitted it.
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -207,6 +206,7 @@ func (s *Store) Save(r *build.Run) error {
 }
 
 type Filter struct {
+	Since   time.Time
 	Project string
 	Builder string
 	Argv    []string
@@ -216,6 +216,10 @@ type Filter struct {
 func (s *Store) List(filter Filter) ([]build.Run, error) {
 	query := `SELECT ` + columns + ` FROM builds WHERE 1 = 1`
 	var args []any
+	if !filter.Since.IsZero() {
+		query += ` AND started_ns >= ?`
+		args = append(args, filter.Since.UnixNano())
+	}
 	if filter.Project != "" {
 		query += ` AND project = ?`
 		args = append(args, filter.Project)
@@ -256,7 +260,10 @@ func (s *Store) Get(id int64) (build.Run, error) {
 	if err == nil {
 		err = s.db.QueryRow(`SELECT session, cache_hit FROM build_sessions WHERE build_id=?`, id).Scan(&r.Session, &r.CacheHit)
 		if errors.Is(err, sql.ErrNoRows) {
+			r.Session = "legacy"
 			err = nil
+		} else if err == nil && r.Session == "" {
+			r.Session = "unknown"
 		}
 	}
 	return r, err
