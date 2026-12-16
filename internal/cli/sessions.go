@@ -47,6 +47,7 @@ func sessionsCommand(builder *string) *cobra.Command {
 			}
 		},
 	}
+	sinceFlag(cmd, &f)
 	cmd.Flags().BoolVar(&live, "live", false, "show active builds only; refresh every second on a terminal")
 	cmd.Flags().IntVarP(&f.Limit, "limit", "n", 100, "maximum number of matching observations to consider")
 	cmd.Flags().StringVar(&f.Project, "project", "", "filter by project directory name")

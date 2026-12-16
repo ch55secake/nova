@@ -53,6 +53,7 @@ func statsCommand(builder *string) *cobra.Command {
 		},
 	}
 	cmd.Flags().SetInterspersed(false)
+	sinceFlag(cmd, &filter)
 	cmd.Flags().BoolVar(&sessions, "sessions", false, "group observed builds and local decisions by agent session")
 	cmd.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
 	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 100, "maximum number of matching builds across all builders")

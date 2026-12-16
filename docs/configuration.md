@@ -427,13 +427,26 @@ nova sessions                         # recent activity by session and worktree
 nova sessions --live                   # active builds, refreshed every second
 nova stats --sessions --project app    # aggregate outcomes and timings
 nova history show 42                   # session fingerprint for a build
+nova sessions --since 2h
+nova stats --sessions --since 2026-12-16
+nova history --since 2026-12-16T09:00:00Z
 ```
 
 Nova groups observations by a short hash of the OpenCode session or Codex
 thread ID, independent of the checkout. The original identifier is not saved.
-Earlier builds and commands without an agent ID appear as `unknown`. This is
-an activity view, not a list of open tabs. Idle sessions and commands that
-bypass Nova are invisible.
+Builds without an agent fingerprint are grouped by origin:
+
+- `legacy`: no attribution record. This includes older builds and some
+  v1.0.19 commands that didn't record a session.
+- `manual`: terminal input with no recognized agent ID or `CI` marker.
+  This is a terminal heuristic; scripts can also inherit a terminal.
+- `unknown`: an attribution record exists, but the caller is unidentified.
+
+`sessions`, `stats` (including `--sessions`) and `history` accept `--since`.
+It includes starts at or after the cutoff, before applying `-n`. Use a
+positive duration relative to invocation (`30m`, `24h`), a date at local
+midnight, or an RFC3339 timestamp with a time zone. Idle sessions and
+commands that bypass Nova are invisible.
 
 `sessions` keeps the latest remote build and local decision per session and
 worktree, plus concurrent builds in the selected window. `--live` shows

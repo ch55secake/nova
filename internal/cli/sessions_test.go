@@ -10,6 +10,23 @@ import (
 	"github.com/ch55secake/nova/internal/history"
 )
 
+func TestBuildOrigin(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("OPENCODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
+	if buildOrigin(true) != "manual" || buildOrigin(false) != "unknown" {
+		t.Fatal("terminal attribution")
+	}
+	t.Setenv("CI", "true")
+	if buildOrigin(true) != "unknown" {
+		t.Fatal("CI marked manual")
+	}
+	t.Setenv("CODEX_THREAD_ID", "agent")
+	if buildOrigin(true) != history.SessionID() || buildOrigin(false) != history.SessionID() {
+		t.Fatal("lost agent identity")
+	}
+}
+
 func TestSessionViews(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -53,6 +70,25 @@ func TestSessionViews(t *testing.T) {
 		return strings.Join(strings.Fields(out), " ")
 	}
 	got := check("sessions")
+	if out := check("sessions", "--since", "30s", "--project", "app"); strings.Contains(out, "failed mac") || !strings.Contains(out, "skipped") {
+		t.Fatal(out)
+	}
+	if out := check("stats", "--sessions", "--since", time.Now().Add(time.Hour).Format(time.RFC3339)); out != "No matching session activity." {
+		t.Fatal(out)
+	}
+	for _, view := range []string{"stats", "history"} {
+		if out := check(view, "--since", "30s", "-n", "1"); strings.Contains(out, "mac") || !strings.Contains(out, "linux") {
+			t.Fatal(out)
+		}
+		if out := check(view, "--since", "2100-01-01"); out != "No builds found." {
+			t.Fatal(out)
+		}
+	}
+	for _, invalid := range []string{"0", "-1h", "yesterday", "2026-02-30", "9999-12-31"} {
+		if _, err := run(path, "sessions", "--since", invalid); err == nil || !strings.Contains(err.Error(), "--since") {
+			t.Fatalf("%s: %v", invalid, err)
+		}
+	}
 	for _, part := range []string{"codex:abc other local", "opencode:def app skipped", "opencode:def app failed mac", "running linux", "queued linux"} {
 		if !strings.Contains(got, part) {
 			t.Fatalf("missing %q in %q", part, got)
