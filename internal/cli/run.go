@@ -64,6 +64,33 @@ func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 	return err
 }
 
+func (opts runOptions) dispatch(cmd *cobra.Command, args []string, resolve resolver, c *config.Config, selected, provider string) error {
+	if opts.compact && opts.json {
+		return opts.reject(cmd, fmt.Errorf("--compact and --json cannot be combined"))
+	}
+	if len(args) == 0 {
+		if opts.json || cmd.HasParent() {
+			return opts.reject(cmd, fmt.Errorf("expected a command; use nova run [flags] -- command [args...]"))
+		}
+		return cmd.Help()
+	}
+	if cmd.Flags().Changed("provision") {
+		if _, ok := c.Policy.Providers[provider]; !ok {
+			return opts.reject(cmd, fmt.Errorf("unknown provider %q; configure it in policy.toml", provider))
+		}
+		opts.lease = &lease{policy: c.Policy, provider: provider}
+		return opts.runCommand(cmd, "ephemeral:"+provider, config.Builder{}, config.Builder{}, args)
+	}
+	name, b, err := resolve()
+	if err != nil {
+		return opts.reject(cmd, err)
+	}
+	if selected == "" && c.Policy.Autoscaling.Enabled {
+		opts.scale = &c.Policy
+	}
+	return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], args)
+}
+
 func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alternate config.Builder, argv []string) error {
 	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv, Profile: opts.profile}
 	if opts.result != nil {
