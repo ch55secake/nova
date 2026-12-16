@@ -1,0 +1,21 @@
+[[tasks]]
+id = "native"
+argv = ["python3", "units.py", "native"]
+requirements.platform = "linux/amd64"
+requirements.tools = ["g++"]
+outputs = ["out/native"]
+
+[[tasks]]
+id = "cross"
+argv = ["python3", "units.py", "cross"]
+requirements.platform = "darwin/arm64"
+requirements.tools = ["clang++"]
+outputs = ["out/cross"]
+portable = true
+
+[[tasks]]
+id = "verify"
+depends = ["native", "cross"]
+argv = ["python3", "units.py", "verify"]
+requirements.platform = "linux/amd64"
+requirements.tools = ["g++"]

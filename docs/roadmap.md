@@ -9,8 +9,9 @@ local SQLite database. Editors and agents can use
 [`nova run --json`](events.md) to follow the same phases, map diagnostics
 to a local worktree and collect the final result.
 
-The next step is to measure the [remote build design](architecture.md)
-against real workloads.
+See the [remote build design](architecture.md) and the
+[distributed compilation experiments](distributed-compilation.md) for
+when to keep a compilation on one builder.
 
 ## Acceptance workloads
 

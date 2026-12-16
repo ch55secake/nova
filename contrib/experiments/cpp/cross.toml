@@ -1,0 +1,14 @@
+[[tasks]]
+id = "all-cross"
+argv = ["python3", "units.py", "all-cross"]
+requirements.platform = "darwin/arm64"
+requirements.tools = ["clang++"]
+outputs = ["out/all-cross"]
+portable = true
+
+[[tasks]]
+id = "verify"
+depends = ["all-cross"]
+argv = ["python3", "units.py", "verify-cross"]
+requirements.platform = "linux/amd64"
+requirements.tools = ["g++"]
