@@ -210,6 +210,10 @@ func freezeGraph(ctx context.Context, p *workspace.Project, stage string) error 
 		if err := copySource(root, name, dest, info.Mode().Perm()); err != nil {
 			return err
 		}
+		// A fresh timestamp makes incremental runners rebuild unchanged inputs.
+		if err := os.Chtimes(dest, info.ModTime(), info.ModTime()); err != nil {
+			return err
+		}
 	}
 	p.Source.Snapshot = stage
 	return nil
