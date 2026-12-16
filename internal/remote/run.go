@@ -153,7 +153,11 @@ func (s *session) run(ctx context.Context, run *build.Run, streams Streams) (int
 	}
 	if streamErr == nil && code == 0 && len(s.req.Artifacts) > 0 {
 		if streamErr = run.Enter(build.Retrieving); streamErr == nil {
-			streamErr = s.retrieve(ctx, run, s.req.Source.Path(), s.req.Artifacts)
+			dest := run.Root
+			if s.req.Source.Snapshot != "" {
+				dest = s.req.Source.Snapshot
+			}
+			streamErr = s.retrieveInto(ctx, run, s.req.Source.Path(), s.req.Artifacts, dest)
 		}
 		_ = s.in.Close()
 	}

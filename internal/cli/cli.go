@@ -235,6 +235,7 @@ func New(version string) *cobra.Command {
 	}
 	run.Flags().SetInterspersed(false)
 	explain := explainCommand(resolve, &c, &opts)
+	root.AddCommand(graphCommand(resolve, &c))
 	root.AddCommand(storageCommand(resolve, false), storageCommand(resolve, true))
 	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand(), explain)
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), sessionsCommand(&selected), benchCommand(resolve, &c))

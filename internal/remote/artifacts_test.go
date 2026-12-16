@@ -29,7 +29,7 @@ func TestCancelWaitingForArtifactDestination(t *testing.T) {
 	defer func() { _ = first.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	err = (SSH{}).retrieve(ctx, &build.Run{Root: dir}, "src", []string{"target/bundle"})
+	err = (SSH{}).retrieveInto(ctx, &build.Run{Root: dir}, "src", []string{"target/bundle"}, dir)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("second writer did not wait for the first: %v", err)
 	}

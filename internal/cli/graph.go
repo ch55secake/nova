@@ -1,0 +1,254 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/remote"
+	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/spf13/cobra"
+)
+
+func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
+	var path string
+	var explain bool
+	cmd := &cobra.Command{Use: "graph", Short: "Run a declared dependency graph", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		p, err := workspace.Scan(cmd.Context(), cwd)
+		if err != nil {
+			return err
+		}
+		in := cmd.InOrStdin()
+		if path != "-" {
+			if path == "" {
+				path = filepath.Join(p.Root, "nova.graph.toml")
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = f.Close() }()
+			in = f
+		}
+		g, err := readGraph(in, p)
+		if err != nil {
+			return err
+		}
+		if explain {
+			g.explain(cmd.OutOrStdout())
+			return nil
+		}
+		stage, err := os.MkdirTemp(p.Root, ".nova-artifacts-graph-")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(stage) }()
+		if err := freezeGraph(cmd.Context(), p, stage); err != nil {
+			return fmt.Errorf("snapshot graph: %w", err)
+		}
+		hosts := make(map[int][]shardHost)
+		cache := make(map[string][]shardHost)
+		for _, t := range g.Tasks {
+			req := t.Requirements
+			key := req.Platform + ":" + strings.Join(req.Tools, ",")
+			if cache[key] == nil {
+				cache[key], err = shardHosts(cmd, resolve, c, req)
+				if err != nil {
+					return fmt.Errorf("task %s: %w", t.ID, err)
+				}
+			}
+			hosts[t.group] = cache[key]
+		}
+		var mu sync.Mutex
+		results := g.schedule(cmd.Context(), hosts, func(i int, h shardHost) shardResult {
+			task := g.Tasks[i]
+			project := g.project(p, task)
+			child := &cobra.Command{}
+			child.SetContext(cmd.Context())
+			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
+			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
+			var result shardResult
+			opts := runOptions{snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
+			h.builder.Fallback = ""
+			result.err = opts.runCommand(child, h.name, h.builder, config.Builder{}, task.Argv)
+			return result
+		})
+		var failure error
+		for i, r := range results {
+			cmd.PrintErrf("task %s  %s", g.Tasks[i].ID, r.run.Status)
+			if r.run.ID != 0 {
+				cmd.PrintErrf("  %s #%d", r.run.Builder, r.run.ID)
+			}
+			if r.err != nil {
+				cmd.PrintErrf("  %v", r.err)
+				if failure == nil {
+					failure = r.err
+				}
+			}
+			cmd.PrintErrln()
+		}
+		if err := cmd.Context().Err(); err != nil {
+			return err
+		}
+		if failure != nil {
+			return failure
+		}
+		return remote.PublishGraph(cmd.Context(), p.Root, stage, g.outputs)
+	}}
+	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project nova.graph.toml, - for stdin)")
+	cmd.Flags().BoolVar(&explain, "explain", false, "validate and print task order and placement constraints offline")
+	return cmd
+}
+
+// A single coordinator owns readiness, group affinity and per-host capacity.
+// A completion releases its slot immediately, without a whole-level barrier.
+func (g *graphPlan) schedule(ctx context.Context, hosts map[int][]shardHost, execute func(int, shardHost) shardResult) []shardResult {
+	type completion struct {
+		i      int
+		host   string
+		result shardResult
+	}
+	done := make(chan completion)
+	results := make([]shardResult, len(g.Tasks))
+	active := map[string]int{}
+	pinned := map[int]string{}
+	running := 0
+	for {
+		for _, i := range g.order {
+			t := g.Tasks[i]
+			if results[i].run.Status != "" {
+				continue
+			}
+			if ctx.Err() != nil {
+				results[i].run.Status = "cancelled"
+				continue
+			}
+			ready := true
+			for _, j := range t.deps {
+				switch results[j].run.Status {
+				case "succeeded":
+				case "", "running":
+					ready = false
+				default:
+					results[i].run.Status = "blocked"
+					ready = false
+				}
+			}
+			if !ready {
+				continue
+			}
+			var chosen shardHost
+			for _, h := range hosts[t.group] {
+				if pin := pinned[t.group]; pin != "" && pin != h.name {
+					continue
+				}
+				if active[h.name] < h.slots && (chosen.name == "" || active[h.name] < active[chosen.name]) {
+					chosen = h
+				}
+			}
+			if chosen.name == "" {
+				continue
+			}
+			pinned[t.group] = chosen.name
+			active[chosen.name]++
+			results[i].run.Status = "running"
+			running++
+			go func() { done <- completion{i, chosen.name, execute(i, chosen)} }()
+		}
+		if running == 0 {
+			return results
+		}
+		c := <-done
+		running--
+		active[c.host]--
+		if c.result.run.Status == "" {
+			c.result.run.Status = "failed"
+		}
+		results[c.i] = c.result
+	}
+}
+
+// Keep a single immutable copy of working bytes. The original checkout
+// supplies Git objects by captured hash, never later working-tree contents.
+func freezeGraph(ctx context.Context, p *workspace.Project, stage string) error {
+	root, err := os.OpenRoot(p.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range p.Source.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		dest := filepath.Join(stage, name)
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		info, err := root.Lstat(name)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := root.Readlink(name)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(target, dest); err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unexpected file type at %q", name)
+		}
+		if err := copySource(root, name, dest, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	p.Source.Snapshot = stage
+	return nil
+}
+
+func copySource(root *os.Root, name, dest string, mode os.FileMode) error {
+	src, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	closeErr := dst.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Project {
+	task := *p
+	task.Requirements = t.Requirements
+	task.Source.Dir = t.Dir
+	task.Source.Disposable = true
+	var id [32]byte
+	_, _ = rand.Read(id[:])
+	task.Source.ID = fmt.Sprintf("%x", id)
+	task.Source.Files = slices.Clip(p.Source.Files)
+	for _, j := range t.deps {
+		task.Source.Files = append(task.Source.Files, g.Tasks[j].Outputs...)
+	}
+	return &task
+}

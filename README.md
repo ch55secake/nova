@@ -92,6 +92,9 @@ plain and unabridged.
 Use `nova run --profile -- COMMAND` and `nova history show ID` to inspect
 [tool timings and the declared critical path](docs/profiling.md).
 
+For builds with explicit dependencies, preview a [task graph](docs/graphs.md)
+offline with `nova graph --explain`, then run it with `nova graph`.
+
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
 [Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
