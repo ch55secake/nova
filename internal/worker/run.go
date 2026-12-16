@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -164,32 +163,49 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		}
 		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), Bench: req.Bench})
 	}
-	var cache *artifactCache
-	var cacheHit *bool
-	if req.Source.CacheProbe != "" {
-		version, err := fingerprint(ctx, cmd, req.Source.CacheProbe)
-		if err != nil {
+	return runAction(ctx, cmd, root, req, send, started)
+}
+
+func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, send func(Event) error, started time.Time) error {
+	result := Event{Type: "exit"}
+	cache, err := prepareCache(ctx, cmd, root, req, &result)
+	if err != nil {
+		return err
+	}
+	if cache != nil {
+		defer func() { _ = cache.tree.Close() }()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if result.CacheHit != nil && *result.CacheHit {
+		if err := send(Event{Type: "diagnostic", Data: []byte("nova: artifact cache hit\n")}); err != nil {
 			return err
 		}
-		cache, err = openCache(root, req, runtime.GOOS+"/"+runtime.GOARCH, version)
-		if err != nil {
-			return fmt.Errorf("open artifact cache: %w", err)
-		}
-		defer func() { _ = cache.tree.Close() }()
-		hit, err := cache.restore()
-		if err != nil {
-			return fmt.Errorf("restore artifact: %w", err)
-		}
-		cacheHit = &hit
-		if hit {
-			if err := send(Event{Type: "diagnostic", Data: []byte("nova: artifact cache hit\n")}); err != nil {
-				return err
-			}
-			return holdOutputs(ctx, send, Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit})
+		result.Execution = time.Since(started)
+		return holdOutputs(ctx, send, result)
+	}
+	if err := runProcess(ctx, cmd, req.Profile, send, started, &result); err != nil {
+		return err
+	}
+	if result.Code != 0 || len(req.Artifacts) == 0 {
+		return send(result)
+	}
+	if err := checkOutputs(root, req.Artifacts); err != nil {
+		result.Type, result.Data = "artifact_error", []byte(err.Error())
+		return send(result)
+	}
+	if cache != nil && ctx.Err() == nil {
+		if err := cache.save(); err != nil {
+			return fmt.Errorf("save artifact: %w", err)
 		}
 	}
+	return holdOutputs(ctx, send, result)
+}
+
+func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send func(Event) error, started time.Time, result *Event) error {
 	var profile *os.File
-	if req.Profile {
+	if profileEnabled {
 		var err error
 		profile, err = os.CreateTemp("", "nova-profile-*")
 		if err != nil {
@@ -210,10 +226,11 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		if err := send(Event{Type: "diagnostic", Data: []byte(message)}); err != nil {
 			return err
 		}
-		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), CacheHit: cacheHit})
+		result.Code, result.Execution = code, time.Since(started)
+		return nil
 	}
 	err := wait(ctx, cmd)
-	result := Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit}
+	result.Execution = time.Since(started)
 	if profile != nil {
 		spans, profileErr := readProfile(profile, result.Execution)
 		if profileErr != nil {
@@ -233,19 +250,7 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	} else if err != nil {
 		return err
 	}
-	if result.Code != 0 || len(req.Artifacts) == 0 {
-		return send(result)
-	}
-	if err := checkOutputs(root, req.Artifacts); err != nil {
-		result.Type, result.Data = "artifact_error", []byte(err.Error())
-		return send(result)
-	}
-	if cache != nil {
-		if err := cache.save(); err != nil {
-			return fmt.Errorf("save artifact: %w", err)
-		}
-	}
-	return holdOutputs(ctx, send, result)
+	return nil
 }
 
 func holdOutputs(ctx context.Context, send func(Event) error, result Event) error {

@@ -24,7 +24,17 @@ type Artifact struct {
 	Size int64
 }
 
+type SharedResult struct {
+	Published bool          `json:"published"`
+	Status    string        `json:"status"`
+	Lookup    time.Duration `json:"lookup_ns"`
+	Publish   time.Duration `json:"publish_ns"`
+	Read      int64         `json:"read_bytes"`
+	Written   int64         `json:"written_bytes"`
+}
+
 type Run struct {
+	Shared         *SharedResult
 	TrackWorkspace bool
 	Hint           WorkspaceHint
 	ColdWorkspace  bool

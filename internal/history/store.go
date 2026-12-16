@@ -86,6 +86,9 @@ const schema = `
 	CREATE TABLE IF NOT EXISTS build_profiles (
 		build_id INTEGER PRIMARY KEY, spans TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS shared_results (
+		build_id INTEGER PRIMARY KEY, result TEXT NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS build_affinity (
 		build_id INTEGER PRIMARY KEY, tools TEXT NOT NULL, generation TEXT NOT NULL,
 		cold INTEGER NOT NULL, decision TEXT NOT NULL
@@ -213,6 +216,15 @@ func (s *Store) Save(r *build.Run) error {
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
 		return err
 	}
+	if r.Shared != nil && pid == nil {
+		data, err := json.Marshal(r.Shared)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO shared_results VALUES(?,?)`, id, string(data)); err != nil {
+			return err
+		}
+	}
 	if r.Profile && pid == nil {
 		data, err := json.Marshal(r.Spans)
 		if err != nil {
@@ -307,6 +319,15 @@ func (s *Store) Get(id int64) (build.Run, error) {
 		} else if err == nil {
 			r.Profile = true
 			err = json.Unmarshal(data, &r.Spans)
+		}
+	}
+	if err == nil {
+		var data []byte
+		err = s.db.QueryRow(`SELECT result FROM shared_results WHERE build_id=?`, id).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		} else if err == nil {
+			err = json.Unmarshal(data, &r.Shared)
 		}
 	}
 	if err == nil {

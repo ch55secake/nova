@@ -8,7 +8,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 13
+const Protocol = 14
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -17,8 +17,9 @@ type Hello struct {
 }
 
 type Request struct {
-	TrackWorkspace bool     `json:"track_workspace,omitempty"`
-	Tools          []string `json:"tools,omitempty"`
+	Shared         *config.SharedCache `json:"shared,omitempty"`
+	TrackWorkspace bool                `json:"track_workspace,omitempty"`
+	Tools          []string            `json:"tools,omitempty"`
 
 	Profile   bool               `json:"profile,omitempty"`
 	Storage   config.Storage     `json:"storage"`
@@ -70,11 +71,12 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
-	Spans     []build.Span     `json:"spans,omitempty"`
-	CacheHit  *bool            `json:"artifact_cache_hit,omitempty"`
-	Bench     *build.Benchmark `json:"bench,omitempty"`
-	Type      string           `json:"type"`
-	Data      []byte           `json:"data,omitempty"`
-	Code      int              `json:"code,omitempty"`
-	Execution time.Duration    `json:"execution_ns,omitempty"`
+	Shared    *build.SharedResult `json:"shared,omitempty"`
+	Spans     []build.Span        `json:"spans,omitempty"`
+	CacheHit  *bool               `json:"artifact_cache_hit,omitempty"`
+	Bench     *build.Benchmark    `json:"bench,omitempty"`
+	Type      string              `json:"type"`
+	Data      []byte              `json:"data,omitempty"`
+	Code      int                 `json:"code,omitempty"`
+	Execution time.Duration       `json:"execution_ns,omitempty"`
 }

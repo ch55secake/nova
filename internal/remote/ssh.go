@@ -16,6 +16,7 @@ import (
 )
 
 type SSH struct {
+	Shared       *config.SharedCache
 	Affinity     func(context.Context, string, build.WorkspaceHint, string, build.WorkspaceHint) *build.Affinity
 	Overflow     Overflow
 	Storage      config.Storage

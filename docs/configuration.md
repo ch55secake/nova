@@ -566,7 +566,7 @@ prompts, local arguments or output are collected.
 Both views default to 100 matching observations. Use `-n` to change the
 window. Builder and exact-command filters exclude local decisions. Session
 statistics use successful builds for median queue and execution times.
-Artifact cache hits count only measured `--artifact-cache` lookups, never
+Artifact cache hits count only measured `--artifact-cache` and `--shared-cache` lookups, never
 inferred compiler cache hits or fast builds.
 
 ## Local build history
@@ -674,6 +674,94 @@ Successful outputs are copied into `~/.nova/artifacts-v1` (private to the SSH
 user, shared across replicas). Nova verifies SHA-256 over permissions and bytes
 before restoring a copy. Missing or corrupt blobs trigger a build. There is no
 automatic eviction; remove that directory on the idle builder to reclaim space.
+
+## Shared deterministic results
+
+Use `nova run --shared-cache --artifact bin/tool -- make tool` for an
+explicitly trusted, deterministic **single-file** build. A hit skips the
+whole invocation, including stdout, stderr and side effects. Don't use this
+for tests, signing, publishing, or builds that depend on time or workspace
+paths. For compiler reuse within a changing build, prefer sccache with its
+own remote backend or a native tool cache. Those understand individual
+compilations, but can't safely substitute the final result of an arbitrary
+command. Nova uses a mounted filesystem rather than adding a cache service.
+
+Configure one action in the user's `policy.toml`:
+
+```toml
+[shared_cache]
+project = "/absolute/canonical/checkout"
+dir = "."
+command = ["make", "tool"]
+output = "bin/tool"
+trusted_hosts = ["builder-a", "builder-b"]
+trusted_providers = ["sandbox"] # optional, for explicit --provision
+path = "/mnt/private-results"
+namespace = "tools"
+identity = "/opt/build-tools/tool-identity"
+max_entry_mib = 64
+max_mib = 1024
+```
+
+Provision `/mnt/private-results/nova-v1-tools` (mode `0700`) on the shared
+mount. Use a single trusted account and a filesystem supporting cross-host
+`flock` and atomic rename. Mount credentials belong to the operating system.
+Everyone with write access, including jobs running under that account, can
+supply executable results. Separate trust domains with different accounts
+and mount permissions; checksums detect corruption, not hostile writers.
+`trusted_hosts` matches the actual SSH alias after route selection. A trusted
+provider authorizes only the alias returned by its lease hook. Projects and
+alternate `--config` files cannot declare trust.
+
+The worker runs the absolute identity executable with no arguments in the
+command's working directory and environment. It must print one JSON object
+with five nonempty strings, for example:
+
+```json
+{"toolchain":"compiler-and-sdk-digest","target":"linux-amd64-v2","flags":"effective-flags-digest","environment":"relevant-settings-digest","dependencies":"resolved-inputs-digest"}
+```
+
+Compute these from actual inputs, including implicit flags, wrappers, CPU
+features and external dependencies. Exit nonzero when any input is unknown.
+Nova cannot detect a false declaration. Probe output is private and capped
+at 16 KiB and five seconds. The key also covers worker platform, exact
+argv, directory, output, Git revision and index, sccache setting and synced
+file names, modes and bytes. Missing identity, symlink inputs, an output in
+the inventory, profiling or unmatched policy bypass reuse. `--artifact-cache`
+and `--shared-cache` are mutually exclusive.
+
+Authorized requests use a fresh disposable workspace. The worker verifies
+SHA-256 over the action key, mode and bytes of a staged copy before atomic
+installation. Missing, unavailable, oversized or corrupt entries are misses.
+Only successful results are published. A busy writer skips publication;
+the next writer removes interrupted staging files and evicts oldest entries
+to fit the namespace byte limit and 1,024-entry cap. Each lookup and publish
+transfers at most `max_entry_mib` of payload. Filesystem timeout behavior
+depends on mount settings.
+
+`nova history show ID` and the JSON result's `shared_cache` show hit, miss
+or bypass, lookup and publish times, publication success and payload bytes
+separately from source sync and client retrieval. Lookup includes the probe
+and hashing. Bypasses don't count as cache misses.
+
+### Loopback measurement
+
+Run `nova go test -race -v ./internal/remote -run 'TestExecution/first_available_builder/shared_results'`.
+Two native workers with separate home directories compile a generated Go
+package using `go tool compile` and share only the result store. One run
+on macOS arm64 measured the following from reservation through retrieval:
+
+| Invocation | Wall | Lookup | Publish | Shared payload |
+| --- | ---: | ---: | ---: | ---: |
+| First uncached compile | 742 ms | — | — | — |
+| Warm uncached compile | 80 ms | — | — | — |
+| Populate on first worker | 1,625 ms | 1,546 ms | 1.4 ms | 2,295,520 B written |
+| Fresh second worker | 37 ms | 9.6 ms | — | 2,295,520 B read |
+| Warm first worker | 38 ms | 9.1 ms | — | 2,295,520 B read |
+
+These are local filesystem timings, not a network speedup estimate. The
+first lookup cost more than the compile. Measure probe startup, mount
+latency and reuse frequency before opting in.
 
 ## Incremental transfer experiment
 
