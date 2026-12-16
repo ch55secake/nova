@@ -29,9 +29,20 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return errors.New("invalid execution request")
 	}
 	enc := json.NewEncoder(out)
+	offer := SlotOffer{}
+	sendOffer := func(status Offer, dir string) error {
+		offer.Status = status
+		if dir != "" {
+			offer.Hint.Tools = toolIdentity(req)
+		}
+		if offer.Hint.Tools != "" && dir != "" {
+			offer.Hint.Generation = generation(dir, false)
+		}
+		return enc.Encode(offer)
+	}
 	if req.Fallback {
 		if _, err := exec.LookPath(req.Argv[0]); err != nil {
-			return enc.Encode(Unavailable)
+			return sendOffer(Unavailable, "")
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -60,7 +71,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
 	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func() error {
-		return enc.Encode(Busy)
+		return sendOffer(Busy, dir)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -74,10 +85,12 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("check builder storage: %w", err)
 	}
 	if !ok {
-		return enc.Encode(LowSpace)
+		return sendOffer(LowSpace, "")
 	}
 	waited := time.Since(queued)
-	if err := enc.Encode(Reserved); err != nil {
+	req.Source = req.Source.Replica(r.replica)
+	root := filepath.Join(home, req.Source.Path())
+	if err := sendOffer(Reserved, filepath.Dir(root)); err != nil {
 		return err
 	}
 	select {
@@ -87,8 +100,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		req.Source.Files = inventory.Files
 		req.Source.Index = inventory.Index
 	}
-	req.Source = req.Source.Replica(r.replica)
-	root := filepath.Join(home, req.Source.Path())
+	marker := offer.Hint.Generation
+	if offer.Hint.Tools != "" && marker == "" {
+		marker = generation(filepath.Dir(root), true)
+	}
 	if req.Source.Disposable {
 		// Only the selected worker owns this per-attempt source directory.
 		defer func() { _ = os.RemoveAll(filepath.Dir(root)) }()
@@ -98,6 +113,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("prepare workspace: %w", err)
 	}
 	ready.Root, ready.Queue = root, waited
+	ready.Generation = marker
 	ready.Replica, ready.MaxJobs = r.replica, r.limit
 	if err := enc.Encode(ready); err != nil {
 		return err

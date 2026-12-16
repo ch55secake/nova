@@ -7,8 +7,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ch55secake/nova/internal/agent"
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/workspace"
@@ -138,6 +140,9 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 		switch {
 		case fallback != "":
 			d.field("Fallback", candidate(fallback, req.Platform)+" if busy, unavailable or incompatible")
+			r := &build.Run{Root: project.Root, Dir: project.Source.Dir, Argv: args}
+			a := history.Forecast(cmd.Context(), r, history.Candidate{Name: name, Platform: req.Platform}, history.Candidate{Name: fallback, Platform: req.Platform}, time.Now())
+			d.field("Affinity", affinityText(a)+" (offline estimate; requires live confirmation)")
 		case mode == "pinned":
 			d.field("Fallback", "disabled by builder pin")
 		case len(outputs) > 0:

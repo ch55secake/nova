@@ -59,7 +59,8 @@ explicitly. The builder platform does not determine a cross-compiler's target.
    and acquires a slot and an exclusive workspace lock before any source
    changes. A busy worker signals once and continues waiting. For eligible
    commands the client also requests a slot on the configured fallback.
-   Only the first reservation receives a file manifest and proceeds to
+   A reserved fallback can briefly wait for a [warm primary](configuration.md#workspace-affinity).
+   Only the winning reservation receives a file manifest and proceeds to
    workspace preparation. Hold both locks through artifact retrieval.
 4. **Sync.** Prepare Git metadata and overlay the local files as described
    below. Abort on transfer failure rather than building a partial tree.

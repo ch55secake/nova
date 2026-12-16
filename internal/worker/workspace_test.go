@@ -37,9 +37,9 @@ func TestWorkspaceHeldThroughRetrieval(t *testing.T) {
 	if err := send.Encode(req); err != nil {
 		t.Fatal(err)
 	}
-	var offer Offer
-	if err := recv.Decode(&offer); err != nil || offer != Reserved {
-		t.Fatalf("reservation: %q, %v", offer, err)
+	var offer SlotOffer
+	if err := recv.Decode(&offer); err != nil || offer.Status != Reserved {
+		t.Fatalf("reservation: %+v, %v", offer, err)
 	}
 	if err := send.Encode(Prepare{}); err != nil {
 		t.Fatal(err)

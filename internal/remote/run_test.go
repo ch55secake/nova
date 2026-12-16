@@ -142,7 +142,7 @@ func TestLostSession(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 read -r request
-echo '"reserved"'
+echo '{"status":"reserved"}'
 read -r inventory
 echo '{"need_git":false,"max_jobs":1}'
 read -r start

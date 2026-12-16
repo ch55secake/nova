@@ -115,6 +115,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
 		run.Workspace = project.Source.ID
+		run.TrackWorkspace = opts.snapshot == nil && opts.lease == nil && run.Bench == nil
 		project.Source.Sccache = run.Bench == nil && useSccache(cmd, project)
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
 		outputs, requirements, err := opts.workload(project, argv)
@@ -130,8 +131,14 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 				client.Overflow = autoOverflow(*opts.scale, run.ID, name, builder.Fallback, requirements)
 			}
 			var fallback *remote.Fallback
-			if name := fallbackName(builder, outputs); name != "" {
-				fallback = &remote.Fallback{Name: name, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
+			if other := fallbackName(builder, outputs); other != "" {
+				fallback = &remote.Fallback{Name: other, Client: connect(alternate), MaxJobs: alternate.JobLimit()}
+				if run.TrackWorkspace {
+					client.Affinity = func(ctx context.Context, platform string, hint build.WorkspaceHint, altPlatform string, altHint build.WorkspaceHint) *build.Affinity {
+						run.Affinity = history.Forecast(ctx, run, history.Candidate{Name: name, Platform: platform, Hint: hint}, history.Candidate{Name: other, Platform: altPlatform, Hint: altHint}, time.Now())
+						return run.Affinity
+					}
+				}
 			}
 			code, err := client.Run(cmd.Context(), run, project.Source, outputs, builder.JobLimit(), streams, fallback)
 			if err != nil {

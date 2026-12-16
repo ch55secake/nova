@@ -1,7 +1,9 @@
 package remote
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +29,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 	}
 	client.Stderr = io.Discard
 	other := SSH{Host: "other", Stderr: io.Discard}
+	t.Run("workspace affinity", func(t *testing.T) { testAffinity(t, client, other, d) })
 	for _, mode := range []string{"cloud", "permanent", "provider failure", "fallback idle"} {
 		t.Run("overflow "+mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -169,6 +172,87 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			if data, err := os.ReadFile(log); err != nil || string(data) != tc.want+"\n" {
 				t.Fatalf("expected exactly one execution on %s, got %q: %v", tc.want, data, err)
 			}
+		})
+	}
+}
+
+// Compare the same incremental command under the normal race and bounded
+// waiting. Both hosts really compile a missing dependency, in isolated roots.
+func testAffinity(t *testing.T, client, other SSH, d Deployment) {
+	dir := t.TempDir()
+	dep := filepath.Join(dir, "dep.go")
+	var src strings.Builder
+	src.WriteString("package dep\n")
+	for i := range 1500 {
+		fmt.Fprintf(&src, "func F%d(x int) int {return x + %d}\n", i, i)
+	}
+	if err := os.WriteFile(dep, []byte(src.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, mode := range []string{"first available", "warm", "timeout", "evicted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, TrackWorkspace: true, Tools: []string{"go"},
+				Source: workspace.Manifest{ID: strings.Repeat(string("1234"[i]), 64), Dir: "."},
+				Argv:   []string{"sh", "-ec", `if ! test -f dep.o; then go tool compile -o dep.o "$1"; echo compiled; fi; echo done`, "_", dep}}
+			var stdout, stderr bytes.Buffer
+			streams := Streams{&stdout, &stderr}
+			warm := &build.Run{Started: time.Now(), Root: dir}
+			if code, err := client.schedule(ctx, d, req, warm, streams, nil); err != nil || code != 0 || !warm.ColdWorkspace || warm.Hint.Generation == "" {
+				t.Fatalf("seed: %d %v %s", code, err, stderr.String())
+			}
+			stdout.Reset()
+			hold, err := client.start(ctx, d, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := func() {
+				if hold != nil {
+					_ = hold.finish(context.Canceled)
+					hold = nil
+				}
+			}
+			defer release()
+			start := time.Now()
+			p, err := client.start(ctx, d, req)
+			if err != nil || p.offer != worker.Busy || p.hint != warm.Hint {
+				t.Fatalf("busy hint: %v %v", p, err)
+			}
+			p.Affinity = func(_ context.Context, _ string, primary build.WorkspaceHint, _ string, alt build.WorkspaceHint) *build.Affinity {
+				if primary != warm.Hint || alt.Generation != "" {
+					t.Errorf("unexpected hints: %+v %+v", primary, alt)
+				}
+				if mode == "timeout" {
+					return &build.Affinity{Limit: 10 * time.Millisecond}
+				}
+				if mode == "evicted" {
+					if err := os.Remove(filepath.Join(filepath.Dir(warm.RemoteRoot), "generation")); err != nil {
+						t.Error(err)
+					}
+				}
+				release()
+				if mode == "first available" {
+					return nil
+				}
+				return &build.Affinity{Limit: 2 * time.Second}
+			}
+			altCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			winner, err := p.compete(altCtx, stop, func() (*session, error) { return other.start(altCtx, d, req) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &build.Run{Started: start, Root: dir}
+			code, err := winner.run(ctx, run, streams)
+			want := "compiled\ndone\n"
+			if mode == "warm" {
+				want = "done\n"
+			}
+			if err != nil || code != 0 || stdout.String() != want {
+				t.Fatalf("execution %d %v %q %s", code, err, stdout.String(), stderr.String())
+			}
+			t.Logf("incremental wall %s, duplicate compiles %d", time.Since(start), strings.Count(stdout.String(), "compiled"))
 		})
 	}
 }

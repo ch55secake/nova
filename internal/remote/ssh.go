@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
 type SSH struct {
+	Affinity     func(context.Context, string, build.WorkspaceHint, string, build.WorkspaceHint) *build.Affinity
 	Overflow     Overflow
 	Storage      config.Storage
 	Requirements workspace.Requirements

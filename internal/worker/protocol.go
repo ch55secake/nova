@@ -8,7 +8,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 12
+const Protocol = 13
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -17,6 +17,9 @@ type Hello struct {
 }
 
 type Request struct {
+	TrackWorkspace bool     `json:"track_workspace,omitempty"`
+	Tools          []string `json:"tools,omitempty"`
+
 	Profile   bool               `json:"profile,omitempty"`
 	Storage   config.Storage     `json:"storage"`
 	Bench     *build.Benchmark   `json:"bench,omitempty"`
@@ -31,6 +34,11 @@ type Request struct {
 // Busy is sent once, while the worker continues waiting. Only the worker
 // chosen by the client receives the file inventory and can change its tree.
 type Offer string
+
+type SlotOffer struct {
+	Status Offer               `json:"status"`
+	Hint   build.WorkspaceHint `json:"hint"`
+}
 
 const (
 	Busy        Offer = "busy"
@@ -47,11 +55,12 @@ type Prepare struct {
 // Ready is sent only once the reservation is held and the workspace is
 // prepared. The worker waits for explicit confirmation before execution.
 type Ready struct {
-	Root    string        `json:"root"`
-	Replica int           `json:"replica"`
-	MaxJobs int           `json:"max_jobs"`
-	NeedGit bool          `json:"need_git"`
-	Queue   time.Duration `json:"queue_ns"`
+	Generation string        `json:"generation,omitempty"`
+	Root       string        `json:"root"`
+	Replica    int           `json:"replica"`
+	MaxJobs    int           `json:"max_jobs"`
+	NeedGit    bool          `json:"need_git"`
+	Queue      time.Duration `json:"queue_ns"`
 }
 
 type Start struct {

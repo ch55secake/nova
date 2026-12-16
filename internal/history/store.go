@@ -86,6 +86,10 @@ const schema = `
 	CREATE TABLE IF NOT EXISTS build_profiles (
 		build_id INTEGER PRIMARY KEY, spans TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS build_affinity (
+		build_id INTEGER PRIMARY KEY, tools TEXT NOT NULL, generation TEXT NOT NULL,
+		cold INTEGER NOT NULL, decision TEXT NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS build_sessions (
 		build_id INTEGER PRIMARY KEY, session TEXT NOT NULL, cache_hit INTEGER
 	);
@@ -218,6 +222,15 @@ func (s *Store) Save(r *build.Run) error {
 			return err
 		}
 	}
+	if pid == nil && (r.Hint.Tools != "" || r.Affinity != nil) {
+		data, err := json.Marshal(r.Affinity)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_affinity VALUES(?,?,?,?,?)`, id, r.Hint.Tools, r.Hint.Generation, r.ColdWorkspace, string(data)); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -290,11 +303,20 @@ func (s *Store) Get(id int64) (build.Run, error) {
 		var data []byte
 		err = s.db.QueryRow(`SELECT spans FROM build_profiles WHERE build_id=?`, id).Scan(&data)
 		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		} else if err == nil {
+			r.Profile = true
+			err = json.Unmarshal(data, &r.Spans)
+		}
+	}
+	if err == nil {
+		var decision []byte
+		err = s.db.QueryRow(`SELECT tools,generation,cold,decision FROM build_affinity WHERE build_id=?`, id).Scan(&r.Hint.Tools, &r.Hint.Generation, &r.ColdWorkspace, &decision)
+		if errors.Is(err, sql.ErrNoRows) {
 			return r, nil
 		}
 		if err == nil {
-			r.Profile = true
-			err = json.Unmarshal(data, &r.Spans)
+			err = json.Unmarshal(decision, &r.Affinity)
 		}
 	}
 	return r, err

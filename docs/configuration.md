@@ -371,7 +371,8 @@ requests a slot on its fallback too. If both are busy, the first to reserve
 a slot wins. Nova releases the other reservation before sending files.
 Each command runs once, with at most two builders in the queue. A reciprocal
 fallback never sends a request back to the first builder. `nova history`
-shows where the command ran.
+shows where the command ran. An immediately available fallback can briefly
+wait for a [warm primary](#workspace-affinity).
 
 Use `-b` instead of `--prefer` for commands that depend on a particular OS.
 Commands that retrieve artifacts stay on the original builder so a Linux
@@ -386,6 +387,50 @@ or retry failed builds.
 ```sh
 nova builders set mac-builder --fallback=''    # disable only mac-builder → linux-builder
 ```
+
+### Workspace affinity
+
+For an ordinary command, the primary still starts immediately when available.
+When it reports busy and its direct fallback reserves immediately, Nova
+compares the remaining costs before sending either builder any files:
+
+- Estimate sync plus execution on each builder and add historical queue
+  time only to the busy primary. The fallback already has a slot. Use
+  medians of up to nine matching successes per candidate in the last day,
+  requiring at least three each. Confirmed artifact cache hits are excluded:
+  restoring a file does not measure the cost of running the command.
+- Match the checkout, workspace, revision, relative directory, arguments,
+  platform and builder. Workers report an opaque replica generation and a
+  digest of executable metadata for the command and required PATH tools.
+  No extra SSH connection or version command is needed. List important
+  compilers in `requirements.tools`; tools hidden inside a wrapper and
+  changes to uncommitted inputs may invalidate estimates.
+- Require an existing primary generation with matching non-cold samples.
+  An empty fallback uses prior cold samples when available, otherwise
+  comparable past timings. Without sufficient evidence, take the available
+  slot. Temporary provider leases, disposable workspaces, shards and graphs
+  do not participate in this comparison.
+- Wait only when the primary's estimated work saves at least 500 ms and
+  its median queue fits within half those savings, capped at **2 seconds**.
+  The fallback keeps its reservation during that grace period. If the
+  primary times out, fails or reserves a different replica, use the fallback.
+  Both workers keep their usual exclusive locks; only one runs the command.
+
+`nova explain --run -- COMMAND` gives a read-only estimate using the last
+observed identities. At runtime the worker confirms its current identity.
+`nova history show ID` separates the estimate and wait budget from actual
+wait, builder, workspace state and measured phases. An existing workspace
+is a hint, not proof that a compiler reused output.
+
+To compare routing with a controlled release, run
+`nova go test -race -v ./internal/remote -run 'TestExecution/first_available_builder/workspace_affinity'`.
+The loopback fixture seeds a Go dependency on one builder, makes it busy,
+then releases it when the other builder reserves. It injects a wait budget
+to isolate the reservation behavior from history collection. One run took
+159 ms and one duplicate compile with first-available routing versus 107 ms
+and zero duplicate compiles with the warm reservation. A timeout or eviction
+still required one compile. These are illustrative timings, not a guaranteed
+speedup or a prediction for a particular project.
 
 ## Working files
 

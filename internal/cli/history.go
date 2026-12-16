@@ -157,6 +157,17 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	if r.CacheHit != nil {
 		d.field("Artifact cache hit", *r.CacheHit)
 	}
+	if r.Affinity != nil {
+		d.field("Affinity plan", affinityText(r.Affinity))
+		d.field("Affinity result", fmt.Sprintf("%s after %s extra wait", r.Builder, duration(r.Affinity.Waited)))
+	}
+	if r.Hint.Generation != "" {
+		state := "existing replica (cache reuse unknown)"
+		if r.ColdWorkspace {
+			state = "new or unidentified replica"
+		}
+		d.field("Workspace state", state)
+	}
 	if r.FailedPhase != "" {
 		d.field("Failure phase", r.FailedPhase)
 	}
@@ -192,6 +203,13 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	for _, a := range r.Artifacts {
 		d.field("Artifact", fmt.Sprintf("%s (%d bytes)", displayArg(a.Path), a.Size))
 	}
+}
+
+func affinityText(a *build.Affinity) string {
+	if a.PrimaryCost == 0 {
+		return a.Reason + "; first available"
+	}
+	return fmt.Sprintf("%s; %s %s + queue %s vs %s %s; max extra wait %s", a.Reason, a.Primary, duration(a.PrimaryCost), duration(a.Queue), a.Fallback, duration(a.FallbackCost), duration(a.Limit))
 }
 
 func showProfile(d display, r build.Run) {
