@@ -33,6 +33,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	d, err := s.Deploy(deployCtx)
 	cancel()
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
+	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
 		s = fallback.Client
@@ -97,6 +98,8 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 
 type session struct {
 	SSH
+	hint     build.WorkspaceHint
+	wasBusy  bool
 	platform string
 	req      worker.Request
 	offer    worker.Offer

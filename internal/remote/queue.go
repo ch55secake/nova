@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
 )
 
@@ -32,9 +33,11 @@ func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request
 }
 
 func (s *session) readOffer() error {
-	if err := s.dec.Decode(&s.offer); err != nil {
+	var offer worker.SlotOffer
+	if err := s.dec.Decode(&offer); err != nil {
 		return fmt.Errorf("reserve slot on %s: %w", s.Host, err)
 	}
+	s.offer, s.hint = offer.Status, offer.Hint
 	switch s.offer {
 	case worker.Reserved, worker.Busy:
 		return nil
@@ -62,6 +65,7 @@ func (s *session) waitForSlot() error {
 // Only a busy primary opens a second connection. Both workers wait on
 // their own locks. Reap the loser before sending the winner any files.
 func (s *session) compete(ctx context.Context, stop context.CancelFunc, open func() (*session, error)) (*session, error) {
+	busyHint := s.hint
 	primary := make(chan error, 1)
 	go func() { primary <- s.waitForSlot() }()
 	type result struct {
@@ -72,6 +76,7 @@ func (s *session) compete(ctx context.Context, stop context.CancelFunc, open fun
 	go func() {
 		next, err := open()
 		if err == nil {
+			next.wasBusy = next.offer == worker.Busy
 			err = next.waitForSlot()
 		}
 		other <- result{next, err}
@@ -105,9 +110,35 @@ func (s *session) compete(ctx context.Context, stop context.CancelFunc, open fun
 			}
 			return s, <-primary
 		}
-		s.cancel()
-		<-primary
-		_ = s.finish(context.Canceled)
-		return r.session, nil
+		return s.pickReserved(ctx, stop, r.session, primary, busyHint), nil
 	}
+}
+
+// The fallback holds a slot but receives no inventory until the decision
+// is final. A later reservation must confirm the exact busy replica hint.
+func (s *session) pickReserved(ctx context.Context, stop context.CancelFunc, other *session, primary <-chan error, busyHint build.WorkspaceHint) *session {
+	if s.Affinity != nil && !other.wasBusy {
+		start := time.Now()
+		a := s.Affinity(ctx, s.platform, busyHint, other.platform, other.hint)
+		if a != nil && a.Limit > 0 {
+			select {
+			case err := <-primary:
+				a.Waited = time.Since(start)
+				if err == nil && s.hint == busyHint {
+					stop()
+					_ = other.finish(context.Canceled)
+					return s
+				}
+				_ = s.finish(context.Canceled)
+				return other
+			case <-time.After(a.Limit - time.Since(start)):
+			case <-ctx.Done():
+			}
+			a.Waited = time.Since(start)
+		}
+	}
+	s.cancel()
+	<-primary
+	_ = s.finish(context.Canceled)
+	return other
 }

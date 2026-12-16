@@ -25,6 +25,11 @@ type Artifact struct {
 }
 
 type Run struct {
+	TrackWorkspace bool
+	Hint           WorkspaceHint
+	ColdWorkspace  bool
+	Affinity       *Affinity
+
 	Profile    bool
 	Spans      []Span
 	Session    string

@@ -40,6 +40,10 @@ func TestStorageCollection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	primary := filepath.Join(base, id)
+	if marker := generation(primary, true); marker == "" || marker != generation(primary, false) {
+		t.Fatal("missing workspace identity")
+	}
 	lock, err := tryLock(filepath.Join(base, id, "1.lock"))
 	if err != nil || lock == nil {
 		t.Fatal("hold replica", err)
@@ -54,6 +58,9 @@ func TestStorageCollection(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, id, "src")); !os.IsNotExist(err) {
 		t.Fatal("oldest idle tree retained")
+	}
+	if generation(primary, false) != "" {
+		t.Fatal("evicted workspace still warm")
 	}
 	for _, path := range []string{sentinel, filepath.Join(base, id, "1.lock"), filepath.Join(base, id+"-1", "src"), filepath.Join(base, newest, "src"), filepath.Join(base, "unmanaged", "src")} {
 		if _, err := os.Stat(path); err != nil {

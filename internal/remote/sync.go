@@ -29,6 +29,10 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req.Source = req.Source.Replica(ready.Replica)
 	run.MaxJobs = ready.MaxJobs
 	run.Workspace, run.RemoteRoot = req.Source.ID, ready.Root
+	if req.TrackWorkspace && ready.Generation != "" && s.hint.Tools != "" {
+		run.ColdWorkspace = s.hint.Generation == ""
+		run.Hint = build.WorkspaceHint{Tools: s.hint.Tools, Generation: ready.Generation}
+	}
 	run.Queue = max(run.Queue, ready.Queue)
 	if err := run.Enter(build.Syncing); err != nil {
 		return err
