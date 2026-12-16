@@ -163,6 +163,10 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		}
 		return send(Event{Type: "exit", Code: code, Execution: time.Since(started), Bench: req.Bench})
 	}
+	return runAction(ctx, cmd, root, req, send, started)
+}
+
+func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, send func(Event) error, started time.Time) error {
 	result := Event{Type: "exit"}
 	cache, err := prepareCache(ctx, cmd, root, req, &result)
 	if err != nil {
@@ -181,8 +185,27 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 		result.Execution = time.Since(started)
 		return holdOutputs(ctx, send, result)
 	}
+	if err := runProcess(ctx, cmd, req.Profile, send, started, &result); err != nil {
+		return err
+	}
+	if result.Code != 0 || len(req.Artifacts) == 0 {
+		return send(result)
+	}
+	if err := checkOutputs(root, req.Artifacts); err != nil {
+		result.Type, result.Data = "artifact_error", []byte(err.Error())
+		return send(result)
+	}
+	if cache != nil && ctx.Err() == nil {
+		if err := cache.save(); err != nil {
+			return fmt.Errorf("save artifact: %w", err)
+		}
+	}
+	return holdOutputs(ctx, send, result)
+}
+
+func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send func(Event) error, started time.Time, result *Event) error {
 	var profile *os.File
-	if req.Profile {
+	if profileEnabled {
 		var err error
 		profile, err = os.CreateTemp("", "nova-profile-*")
 		if err != nil {
@@ -204,9 +227,9 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 			return err
 		}
 		result.Code, result.Execution = code, time.Since(started)
-		return send(result)
+		return nil
 	}
-	err = wait(ctx, cmd)
+	err := wait(ctx, cmd)
 	result.Execution = time.Since(started)
 	if profile != nil {
 		spans, profileErr := readProfile(profile, result.Execution)
@@ -227,19 +250,7 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	} else if err != nil {
 		return err
 	}
-	if result.Code != 0 || len(req.Artifacts) == 0 {
-		return send(result)
-	}
-	if err := checkOutputs(root, req.Artifacts); err != nil {
-		result.Type, result.Data = "artifact_error", []byte(err.Error())
-		return send(result)
-	}
-	if cache != nil && ctx.Err() == nil {
-		if err := cache.save(); err != nil {
-			return fmt.Errorf("save artifact: %w", err)
-		}
-	}
-	return holdOutputs(ctx, send, result)
+	return nil
 }
 
 func holdOutputs(ctx context.Context, send func(Event) error, result Event) error {

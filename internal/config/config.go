@@ -119,12 +119,12 @@ func (p Policy) CheckHost(value string) error {
 	return nil
 }
 
-func (c Config) validate() error {
-	if s := c.Policy.Shared; s != nil && !s.valid() {
+func (p Policy) validate() error {
+	if s := p.Shared; s != nil && !s.valid() {
 		return fmt.Errorf("shared_cache requires absolute storage, identity and project paths, a namespace, trusted hosts, exact command, directory, output and positive entry and storage limits")
 	}
-	if a := c.Policy.Autoscaling; a.Enabled {
-		if c.Policy.Providers[a.Provider].IdleTimeout == "" {
+	if a := p.Autoscaling; a.Enabled {
+		if p.Providers[a.Provider].IdleTimeout == "" {
 			return fmt.Errorf("autoscaling requires a configured warm provider")
 		}
 		if a.Platform == "" || a.MinQueued < 1 || a.Daily < 1 || a.MaxInstances != 1 {
@@ -134,12 +134,12 @@ func (c Config) validate() error {
 			return err
 		}
 	}
-	for name, limits := range c.Policy.Storage {
+	for name, limits := range p.Storage {
 		if err := limits.Validate(); err != nil {
 			return fmt.Errorf("storage.%s: %w", name, err)
 		}
 	}
-	for name, provider := range c.Policy.Providers {
+	for name, provider := range p.Providers {
 		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
 			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
 		}
@@ -147,10 +147,14 @@ func (c Config) validate() error {
 			return fmt.Errorf("provider %q: %w", name, err)
 		}
 	}
-	for host, routes := range c.Policy.Routes {
+	return p.validateRoutes()
+}
+
+func (p Policy) validateRoutes() error {
+	for host, routes := range p.Routes {
 		seen := map[string]bool{}
 		for _, endpoint := range append([]string{host}, routes...) {
-			if err := c.Policy.CheckHost(endpoint); err != nil {
+			if err := p.CheckHost(endpoint); err != nil {
 				return err
 			}
 			if seen[endpoint] {
@@ -158,6 +162,13 @@ func (c Config) validate() error {
 			}
 			seen[endpoint] = true
 		}
+	}
+	return nil
+}
+
+func (c Config) validate() error {
+	if err := c.Policy.validate(); err != nil {
+		return err
 	}
 	if _, ok := c.Builders[c.Default]; !ok && c.Default != "" {
 		return fmt.Errorf("unknown default builder %q", c.Default)
@@ -171,15 +182,22 @@ func (c Config) validate() error {
 		if b.MaxJobs != nil && *b.MaxJobs < 1 {
 			return fmt.Errorf("builder %q: max_jobs must be positive", name)
 		}
-		if b.Fallback != "" {
-			other, ok := c.Builders[b.Fallback]
-			if !ok {
-				return fmt.Errorf("builder %q: unknown fallback %q; register it first or clear it with --fallback=''", name, b.Fallback)
-			}
-			for _, endpoint := range append([]string{b.Host}, c.Policy.Routes[b.Host]...) {
-				if endpoint == other.Host || slices.Contains(c.Policy.Routes[other.Host], endpoint) {
-					return fmt.Errorf("builder %q: fallback must use a different SSH host", name)
-				}
+		if err := c.validateFallback(name, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c Config) validateFallback(name string, b Builder) error {
+	if b.Fallback != "" {
+		other, ok := c.Builders[b.Fallback]
+		if !ok {
+			return fmt.Errorf("builder %q: unknown fallback %q; register it first or clear it with --fallback=''", name, b.Fallback)
+		}
+		for _, endpoint := range append([]string{b.Host}, c.Policy.Routes[b.Host]...) {
+			if endpoint == other.Host || slices.Contains(c.Policy.Routes[other.Host], endpoint) {
+				return fmt.Errorf("builder %q: fallback must use a different SSH host", name)
 			}
 		}
 	}

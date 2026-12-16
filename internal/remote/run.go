@@ -238,29 +238,7 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 		case "diagnostic":
 			dst = diagnostics
 		case "exit", "artifact_error":
-			if event.Code < 0 || event.Code > 255 {
-				return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
-			}
-			run.ExitCode, run.Execution = &event.Code, event.Execution
-			run.CacheHit = event.CacheHit
-			if event.Shared != nil {
-				run.Shared = event.Shared
-			}
-			if run.Profile && len(event.Spans) > 0 {
-				if _, err := build.Analyze(event.Spans, event.Execution); err == nil {
-					run.Spans = event.Spans
-				} else {
-					_, _ = fmt.Fprintf(diagnostics, "nova: ignoring invalid profile: %v\n", err)
-				}
-			}
-			run.Bench = event.Bench
-			if event.Type == "artifact_error" {
-				if err := run.Enter(build.Retrieving); err != nil {
-					return 0, err
-				}
-				return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
-			}
-			return event.Code, nil
+			return receiveResult(event, run, diagnostics)
 		default:
 			return 0, fmt.Errorf("unknown worker event %q", event.Type)
 		}
@@ -268,4 +246,29 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 			return 0, fmt.Errorf("write %s: %w", event.Type, err)
 		}
 	}
+}
+
+func receiveResult(event worker.Event, run *build.Run, diagnostics io.Writer) (int, error) {
+	if event.Code < 0 || event.Code > 255 {
+		return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
+	}
+	run.ExitCode, run.Execution = &event.Code, event.Execution
+	run.CacheHit, run.Bench = event.CacheHit, event.Bench
+	if event.Shared != nil {
+		run.Shared = event.Shared
+	}
+	if run.Profile && len(event.Spans) > 0 {
+		if _, err := build.Analyze(event.Spans, event.Execution); err == nil {
+			run.Spans = event.Spans
+		} else {
+			_, _ = fmt.Fprintf(diagnostics, "nova: ignoring invalid profile: %v\n", err)
+		}
+	}
+	if event.Type == "artifact_error" {
+		if err := run.Enter(build.Retrieving); err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
+	}
+	return event.Code, nil
 }
