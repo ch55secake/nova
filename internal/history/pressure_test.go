@@ -48,6 +48,10 @@ func TestPressureHistory(t *testing.T) {
 		if short, err := q.Short(ctx); err != nil || short != (i == 2) {
 			t.Fatal(short, err)
 		}
+		boot, starts, err := s.Capacity(ctx, "vm", now)
+		if err != nil || starts != i+1 || (boot == 10*time.Second) != (i == 2) {
+			t.Fatal(boot, starts, err)
+		}
 	}
 	if err := q.Start(ctx, 3, now); err == nil {
 		t.Fatal("exceeded budget")

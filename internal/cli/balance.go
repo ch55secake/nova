@@ -8,7 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/history"
+	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -40,6 +42,9 @@ func (s schedule) choose(i int, active map[string]int, pin string) shardHost {
 }
 
 func (s schedule) less(i int, a, b string, active map[string]int) bool {
+	if a == extraLane || b == extraLane {
+		return b == extraLane
+	}
 	if s.prefer != nil {
 		left, right := s.prefer[i][a].Total, s.prefer[i][b].Total
 		if left != right {
@@ -102,15 +107,22 @@ func (s schedule) ranked(cost estimates) (schedule, bool) {
 type projection struct {
 	wall, execution time.Duration
 	finish          []time.Duration
+	start           []time.Duration
+	assigned        []string
 }
 
 // Virtual time advances to the next completion. Dispatch ties are resolved
 // in launch order, so replay is deterministic even with identical samples.
 func (s schedule) replay(ctx context.Context, cost estimates) projection {
 	var pending []completion
-	p := projection{finish: make([]time.Duration, len(s.order))}
+	p := projection{
+		finish:   make([]time.Duration, len(s.order)),
+		start:    make([]time.Duration, len(s.order)),
+		assigned: make([]string, len(s.order)),
+	}
 	s.dispatch(ctx, func(i int, h shardHost) {
 		e := cost[i][h.name]
+		p.start[i], p.assigned[i] = p.wall, h.name
 		p.finish[i] = p.wall + e.Total
 		p.execution += e.Execution
 		var r shardResult
@@ -170,6 +182,7 @@ func (s schedule) balance(ctx context.Context, cost estimates) decision {
 }
 
 func balanceFlags(cmd *cobra.Command) {
+	cmd.Flags().Duration("capacity-start", 0, "model a hypothetical VM startup time with --timings (observe only)")
 	cmd.Flags().Bool("balance", true, "use recent successful timings to balance work")
 	cmd.Flags().Bool("timings", false, "explain scheduling and compare estimated and actual times on stderr")
 }
@@ -196,11 +209,15 @@ func (s schedule) plan(ctx context.Context, root string, enabled bool) (decision
 	return s.balance(ctx, cost), cost
 }
 
-func runBatch(cmd *cobra.Command, root string, g *graphPlan, hosts map[int][]shardHost, execute func(int, shardHost) shardResult) []shardResult {
+func runBatch(cmd *cobra.Command, p *workspace.Project, policy config.Policy, g *graphPlan, hosts map[int][]shardHost, execute func(int, shardHost) shardResult) []shardResult {
 	ctx := cmd.Context()
 	enabled, _ := cmd.Flags().GetBool("balance")
 	s := baseline(g, hosts)
-	d, cost := s.plan(ctx, root, enabled)
+	d, cost := s.plan(ctx, p.Root, enabled)
+	show, _ := cmd.Flags().GetBool("timings")
+	if show && policy.Autoscaling.Enabled {
+		d.observeCapacity(cmd, p, policy, cost)
+	}
 	start := time.Now()
 	var results []shardResult
 	if cmd.Name() == "shard" && d.only == "" && d.prefer == nil && slices.Equal(s.order, d.order) {
@@ -208,7 +225,7 @@ func runBatch(cmd *cobra.Command, root string, g *graphPlan, hosts map[int][]sha
 	} else {
 		results = d.run(ctx, execute)
 	}
-	if show, _ := cmd.Flags().GetBool("timings"); show {
+	if show {
 		d.report(cmd.ErrOrStderr(), cost, results, time.Since(start))
 	}
 	return results

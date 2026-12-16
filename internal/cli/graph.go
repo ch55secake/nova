@@ -71,7 +71,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			hosts[t.group] = cache[key]
 		}
 		var mu sync.Mutex
-		results := runBatch(cmd, p.Root, g, hosts, func(i int, h shardHost) shardResult {
+		results := runBatch(cmd, p, c.Policy, g, hosts, func(i int, h shardHost) shardResult {
 			task := g.Tasks[i]
 			project := g.project(p, task)
 			child := &cobra.Command{}

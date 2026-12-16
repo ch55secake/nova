@@ -195,7 +195,7 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 		return showShardPlan(cmd, p.Root, baseline(g, candidates))
 	}
 	var mu sync.Mutex
-	results := runBatch(cmd, p.Root, g, candidates, func(i int, h shardHost) shardResult {
+	results := runBatch(cmd, p, c.Policy, g, candidates, func(i int, h shardHost) shardResult {
 		child := &cobra.Command{}
 		child.SetContext(cmd.Context())
 		child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})

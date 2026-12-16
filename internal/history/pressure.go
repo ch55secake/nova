@@ -88,6 +88,36 @@ func (p Pressure) Trigger(reason string) error {
 	return err
 }
 
+// Capacity reads the cold-start history without entering the pressure queue
+// or reserving a start. Failed attempts still consume the daily budget.
+func (s *Store) Capacity(ctx context.Context, provider string, now time.Time) (time.Duration, int, error) {
+	var starts int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pressure WHERE provider=? AND start_ns>=?`,
+		provider, now.UTC().Truncate(24*time.Hour).UnixNano()).Scan(&starts)
+	if err != nil {
+		return 0, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT provision_ns FROM pressure WHERE provider=?
+		AND start_ns BETWEEN ? AND ? AND provision_ns>0 AND outcome='won'
+		ORDER BY start_ns DESC LIMIT 9`, provider, now.Add(-14*24*time.Hour).UnixNano(), now.UnixNano())
+	if err != nil {
+		return 0, starts, err
+	}
+	defer func() { _ = rows.Close() }()
+	var samples []time.Duration
+	for rows.Next() {
+		var d time.Duration
+		if err := rows.Scan(&d); err != nil {
+			return 0, starts, err
+		}
+		samples = append(samples, d)
+	}
+	if len(samples) < 3 {
+		return 0, starts, rows.Err()
+	}
+	return sampleMedian(samples), starts, rows.Err()
+}
+
 // Called under the provider's lifecycle lock. Reserve a start before the
 // hook: failed, cancelled and interrupted attempts all count against quota.
 func (p Pressure) Start(ctx context.Context, limit int, now time.Time) error {

@@ -310,6 +310,62 @@ threshold crossings per build, not billable starts. Overflow wins count
 dispatches, including failed workloads. Use `nova history -b ephemeral:sandbox`
 for build results; it includes explicitly provisioned jobs too.
 
+### Would another builder shorten this batch?
+
+With autoscaling configured, `nova graph --timings` and `nova shard
+--timings` also replay the chosen schedule with one hypothetical VM slot.
+This is **observe only**, even if ordinary runs may start VMs. These
+commands still execute the batch on permanent builders. Neither the
+prediction nor `graph --explain` calls a provider, reserves a lease, spends
+the daily budget or enters the live pressure queue.
+
+```sh
+nova graph --timings
+nova graph --timings --capacity-start 30s   # assume a 30-second startup
+```
+
+Read the stderr report alongside the normal estimated and actual schedule
+times. `ready` and `blocked` describe the initial graph. An eligible wait
+starts only after all predecessors finish and ends when a permanent slot
+takes the task. Free slots are an estimate from compatible lane limits and
+other active sessions on this client. The replay uses historical total
+times including contention; it doesn't guess when those sessions finish.
+
+- Compare the permanent schedule, a request at batch start and a request
+  delayed by `min_queued`, `pressure_duration`, the short-job rule and
+  `max_wait` applied to simulated waits. These waits aren't live worker
+  offers. A serial chain creates no pressure, however long it runs.
+- Use the median of three to nine successful cold reservations in the
+  last 14 days, or supply `--capacity-start` for a hypothetical scenario.
+  Missing task estimates, disabled balancing or insufficient startup
+  history leave the existing pressure policy in control. Builder pins,
+  project vetoes and exhausted daily budgets preclude the comparison.
+- The extra slot uses the first compatible permanent builder on the
+  provider platform as a speed proxy, assuming the same tools. It only
+  takes work when permanent slots are occupied. Artifact producers,
+  consumers and groups that must stay together remain on permanent hosts.
+  Median total already includes transfers; reported transfer is the
+  median sync plus retrieval interval per assigned item. Add the observed
+  maximum minus median execution time per item as a cold-cache allowance.
+  This spread can include unrelated slowdowns. Idle is unused slot time
+  from VM readiness to batch completion, excluding any lease tail.
+- `starts today` counts real automatic attempts across this provider.
+  Predictive starts and their actual idle cost are zero. A positive
+  potential saving is a hypothesis. Require repeated measured gains over
+  ordinary pressure-based overflow, including lease idle time, before
+  allowing predictions to trigger provisioning.
+
+Example replay: eight identical one-second `sleep` shards on two Linux
+slots, with a 15-second pressure threshold and 45-second maximum wait.
+The first run took 4.789 s and supplied history. The next predicted
+4.763 s and measured 4.799 s. With a hypothetical one-second startup the
+extra slot took two items, idled 189 ms and projected 3.572 s. On the
+third run a 30-second startup projected no saving (4.694 s permanent,
+4.765 s measured). Neither batch reached the pressure threshold. These
+measurements check permanent timing accuracy, not VM performance.
+
+### Boat adapter
+
 The optional [Boat adapter](../contrib/providers/boat.py) needs Python 3.9+,
 the authenticated `boat` CLI on PATH (or `BOAT_BIN`), curl and OpenSSH.
 Use `["/absolute/path/python3", "/absolute/path/boat.py", "create"]`

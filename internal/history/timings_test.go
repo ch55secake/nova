@@ -51,18 +51,21 @@ func TestRecentTimings(t *testing.T) {
 		t.Fatalf("mixed incomparable samples: %+v", got)
 	}
 	outlier := base
+	outlier.Sync = time.Second
 	outlier.Total = time.Hour
 	outlier.Execution = 30 * time.Minute
 	save(outlier)
-	if got := estimate(); got.Total != base.Total || got.Execution != base.Execution || got.Samples != 3 {
+	if got := estimate(); got.Total != base.Total || got.Execution != base.Execution || got.Samples != 3 ||
+		got.Cold != outlier.Execution-base.Execution || got.Transfer != 0 {
 		t.Fatalf("outlier: %+v", got)
 	}
 	for i := range 9 {
 		r := base
 		r.Total += time.Duration(i) * time.Second
+		r.Sync, r.Retrieval = time.Duration(i)*time.Millisecond, time.Millisecond
 		save(r)
 	}
-	if got := estimate(); got.Total != 14*time.Second || got.Samples != 9 {
+	if got := estimate(); got.Total != 14*time.Second || got.Samples != 9 || got.Transfer != 5*time.Millisecond || got.Cold != 0 {
 		t.Fatalf("latest window: %+v", got)
 	}
 }
