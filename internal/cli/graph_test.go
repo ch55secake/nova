@@ -69,7 +69,7 @@ func TestGraphDiamond(t *testing.T) {
 	}
 	var mu sync.Mutex
 	finished := map[int]bool{}
-	results := g.schedule(t.Context(), hosts, func(i int, h shardHost) shardResult {
+	results := baseline(g, hosts).run(t.Context(), func(i int, h shardHost) shardResult {
 		mu.Lock()
 		defer mu.Unlock()
 		if finished[i] {
@@ -110,7 +110,7 @@ requirements.platform="linux/amd64"
 	}
 	hosts := map[int][]shardHost{0: {{name: "one", slots: 2}, {name: "two", slots: 2}}}
 	var order []string
-	results := g.schedule(t.Context(), hosts, func(i int, h shardHost) shardResult {
+	results := baseline(g, hosts).run(t.Context(), func(i int, h shardHost) shardResult {
 		task := g.Tasks[i]
 		if task.Requirements.Platform != "linux/amd64" || !slices.Equal(task.Requirements.Tools, []string{"cc", "ld"}) {
 			t.Errorf("group requirements: %+v", task)
@@ -137,7 +137,7 @@ argv=["true"]
 	defer cancel()
 	for _, stop := range []bool{false, true} {
 		var calls []int
-		results := g.schedule(ctx, hosts, func(i int, h shardHost) shardResult {
+		results := baseline(g, hosts).run(ctx, func(i int, h shardHost) shardResult {
 			calls = append(calls, i)
 			if i == 1 {
 				if stop {

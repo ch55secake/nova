@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"syscall"
 	"time"
 )
@@ -73,12 +72,7 @@ func (p Pressure) Short(ctx context.Context) (bool, error) {
 		if rows.Err() != nil || len(samples) < 3 {
 			return 0, rows.Err()
 		}
-		slices.Sort(samples)
-		mid := len(samples) / 2
-		if len(samples)%2 == 0 {
-			return samples[mid-1] + (samples[mid]-samples[mid-1])/2, nil
-		}
-		return samples[mid], nil
+		return sampleMedian(samples), nil
 	}
 	provision, err := median(`SELECT provision_ns FROM pressure WHERE provider=? AND provision_ns>0 ORDER BY start_ns DESC LIMIT 9`, p.provider)
 	if err != nil || provision == 0 {

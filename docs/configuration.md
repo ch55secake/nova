@@ -671,6 +671,10 @@ are disabled. A failure doesn't stop other shards. The stderr summary includes
 all shards in input order, even queued cancellations. The first failure in that
 order sets the exit status; interruption returns 130.
 
+Shards and graphs [balance work using recent timings](balancing.md).
+Use `--timings` for the scheduling decision and measured results on stderr,
+or `--balance=false` to run the original next-available-lane strategy.
+
 ## Task graphs
 
 Use [a task graph](graphs.md) when jobs depend on one another or need to
