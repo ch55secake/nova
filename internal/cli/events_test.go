@@ -77,6 +77,8 @@ func TestJSONBuild(t *testing.T) {
 		}
 		r.ExitCode = new(int)
 		r.Execution = 25 * time.Microsecond
+		r.Shared = &build.SharedResult{Status: "hit", Lookup: 20 * time.Microsecond, Read: 2048}
+		r.CacheHit = new(true)
 		if err := r.Enter(build.Retrieving); err != nil {
 			return err
 		}
@@ -137,6 +139,9 @@ func TestJSONBuild(t *testing.T) {
 	saved, err := store.Get(r.ID)
 	last := events[len(events)-1]
 	times := last["timings_ns"].(map[string]any)
+	if saved.Shared == nil || *saved.Shared != *r.Shared || last["shared_cache"].(map[string]any)["read_bytes"] != 2048.0 {
+		t.Fatalf("shared result: %+v %v", saved.Shared, last)
+	}
 	if err != nil || saved.Builder != "linux-builder" || last["builder"] != saved.Builder ||
 		last["build_id"] != fmt.Sprint(saved.ID) || last["status"] != "succeeded" || last["exit_code"] != 0.0 ||
 		times["execution"] != float64(saved.Execution) || times["total"] != float64(saved.Total) ||

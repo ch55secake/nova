@@ -22,6 +22,7 @@ type Config struct {
 // Policy is managed separately from mutable registrations. Never load it
 // from the project or a directory selected by --config.
 type Policy struct {
+	Shared      *SharedCache        `toml:"shared_cache"`
 	Autoscaling Autoscaling         `toml:"autoscaling"`
 	Storage     map[string]Storage  `toml:"storage"`
 	Providers   map[string]Provider `toml:"providers"`
@@ -119,6 +120,9 @@ func (p Policy) CheckHost(value string) error {
 }
 
 func (c Config) validate() error {
+	if s := c.Policy.Shared; s != nil && !s.valid() {
+		return fmt.Errorf("shared_cache requires absolute storage, identity and project paths, a namespace, trusted hosts, exact command, directory, output and positive entry and storage limits")
+	}
 	if a := c.Policy.Autoscaling; a.Enabled {
 		if c.Policy.Providers[a.Provider].IdleTimeout == "" {
 			return fmt.Errorf("autoscaling requires a configured warm provider")

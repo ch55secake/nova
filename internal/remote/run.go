@@ -2,11 +2,13 @@ package remote
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -48,7 +50,21 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	if err != nil {
 		return 0, err
 	}
+	s.authorizeShared(&req)
 	return s.schedule(ctx, d, req, run, streams, fallback)
+}
+
+// Check the winning SSH route, not just the registration or preferred alias.
+func (s SSH) authorizeShared(req *worker.Request) {
+	if s.Shared == nil || len(req.Artifacts) != 1 || !slices.Contains(s.Shared.Hosts, s.Host) {
+		return
+	}
+	req.Shared = s.Shared
+	req.TrackWorkspace = false
+	req.Source.Disposable = true
+	var id [32]byte
+	_, _ = rand.Read(id[:])
+	req.Source.ID = fmt.Sprintf("%x", id)
 }
 
 func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run *build.Run, streams Streams, fallback *Fallback) (int, error) {
@@ -227,6 +243,9 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 			}
 			run.ExitCode, run.Execution = &event.Code, event.Execution
 			run.CacheHit = event.CacheHit
+			if event.Shared != nil {
+				run.Shared = event.Shared
+			}
 			if run.Profile && len(event.Spans) > 0 {
 				if _, err := build.Analyze(event.Spans, event.Execution); err == nil {
 					run.Spans = event.Spans

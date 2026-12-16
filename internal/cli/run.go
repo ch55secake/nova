@@ -40,6 +40,8 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	sharedCache bool
+	shared      *config.SharedCache
 	profile     bool
 	scale       *config.Policy
 	lease       *lease
@@ -65,6 +67,9 @@ func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 }
 
 func (opts runOptions) dispatch(cmd *cobra.Command, args []string, resolve resolver, c *config.Config, selected, provider string) error {
+	if opts.sharedCache {
+		opts.shared = c.Policy.Shared
+	}
 	if opts.compact && opts.json {
 		return opts.reject(cmd, fmt.Errorf("--compact and --json cannot be combined"))
 	}
@@ -127,6 +132,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 				return remote.SSH{Host: b.Host, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
+			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)
 			if opts.scale != nil && overflowReason(opts.scale.Autoscaling, project, requirements, outputs) == "" {
 				client.Overflow = autoOverflow(*opts.scale, run.ID, name, builder.Fallback, requirements)
 			}
@@ -154,6 +160,20 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		return execute(builder)
 	})
+}
+
+func (opts runOptions) sharedPolicy(run *build.Run, host string, outputs []string) *config.SharedCache {
+	if !opts.sharedCache {
+		return nil
+	}
+	run.Shared = &build.SharedResult{Status: "bypass"}
+	if opts.profile || !opts.shared.Allows(run.Root, run.Dir, run.Argv, outputs) {
+		return nil
+	}
+	if opts.lease != nil {
+		return opts.shared.ForLease(opts.lease.provider, host)
+	}
+	return opts.shared
 }
 
 func useSccache(cmd *cobra.Command, project *workspace.Project) bool {

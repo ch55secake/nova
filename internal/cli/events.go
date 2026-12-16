@@ -95,6 +95,9 @@ func (s *eventStream) finish(ctx context.Context, r *build.Run, err error) error
 		"upload":   map[string]int64{"files": r.Upload.Files, "bytes": r.Upload.Bytes},
 		"download": map[string]int64{"files": r.Download.Files, "bytes": r.Download.Bytes},
 	}
+	if r.Shared != nil {
+		fields["shared_cache"] = r.Shared
+	}
 	if r.Builder != "" {
 		fields["builder"] = r.Builder
 	}

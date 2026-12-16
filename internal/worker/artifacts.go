@@ -1,21 +1,51 @@
 package worker
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
 type artifactCache struct {
 	tree              *os.Root
 	dir, action, path string
+	limit, budget     int64
+	stats             *build.SharedResult
+}
+
+func prepareCache(ctx context.Context, cmd *exec.Cmd, root string, req Request, result *Event) (*artifactCache, error) {
+	if req.Shared != nil {
+		return lookupShared(ctx, cmd, root, req, result), nil
+	}
+	if req.Source.CacheProbe == "" {
+		return nil, nil
+	}
+	version, err := fingerprint(ctx, cmd, req.Source.CacheProbe)
+	if err != nil {
+		return nil, err
+	}
+	cache, err := openCache(root, req, runtime.GOOS+"/"+runtime.GOARCH, version)
+	if err != nil {
+		return nil, fmt.Errorf("open artifact cache: %w", err)
+	}
+	hit, err := cache.restore()
+	if err != nil {
+		_ = cache.tree.Close()
+		return nil, fmt.Errorf("restore artifact: %w", err)
+	}
+	result.CacheHit = &hit
+	return cache, nil
 }
 
 // Hash the exact synced inventory, not generated files or the replica ID.
@@ -72,6 +102,9 @@ func (c *artifactCache) key(req Request, platform, version string) (string, erro
 			}
 			copy(digest[:], hash.Sum(nil))
 		case info.Mode()&os.ModeSymlink != 0:
+			if req.Shared != nil {
+				return "", fmt.Errorf("shared inputs must be regular files")
+			}
 			link, err := c.tree.Readlink(path)
 			if err != nil {
 				return "", err
@@ -90,11 +123,15 @@ func (c *artifactCache) key(req Request, platform, version string) (string, erro
 // Never hard-link mutable workspace outputs into the cache. Include permissions
 // in the digest and verify the staged copy before replacing an existing file.
 func stageCopy(dir string, src *os.File) (string, string, error) {
+	return stageBounded(dir, src, "", 1<<62, new(int64))
+}
+
+func stageBounded(dir string, src *os.File, action string, limit int64, transferred *int64) (string, string, error) {
 	info, err := src.Stat()
 	if err != nil {
 		return "", "", err
 	}
-	if !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() || info.Size() > limit {
 		return "", "", fmt.Errorf("artifact cache requires a regular file")
 	}
 	f, err := os.CreateTemp(dir, ".nova-cache-*")
@@ -102,8 +139,11 @@ func stageCopy(dir string, src *os.File) (string, string, error) {
 		return "", "", err
 	}
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%o:", info.Mode().Perm())
-	_, err = io.Copy(io.MultiWriter(f, h), src)
+	_, _ = fmt.Fprintf(h, "%s%o:", action, info.Mode().Perm())
+	*transferred, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(src, info.Size()))
+	if err == nil && *transferred != info.Size() {
+		err = io.ErrUnexpectedEOF
+	}
 	if err == nil {
 		err = f.Chmod(info.Mode().Perm())
 	}
@@ -118,6 +158,10 @@ func stageCopy(dir string, src *os.File) (string, string, error) {
 }
 
 func (c *artifactCache) save() error {
+	if c.stats != nil {
+		c.publish()
+		return nil
+	}
 	src, err := c.tree.Open(c.path)
 	if err != nil {
 		return err

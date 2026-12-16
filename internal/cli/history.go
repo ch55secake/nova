@@ -154,7 +154,12 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	if r.Session != "" {
 		d.field("Session", r.Session)
 	}
-	if r.CacheHit != nil {
+	if s := r.Shared; s != nil {
+		d.field("Shared cache", fmt.Sprintf("%s; lookup %s (%d bytes read)", s.Status, duration(s.Lookup), s.Read))
+		if s.Publish > 0 {
+			d.field("Cache published", fmt.Sprintf("%t in %s (%d bytes written)", s.Published, duration(s.Publish), s.Written))
+		}
+	} else if r.CacheHit != nil {
 		d.field("Artifact cache hit", *r.CacheHit)
 	}
 	if r.Affinity != nil {

@@ -92,6 +92,13 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	if opts.cacheProbe != "" {
 		d.field("Artifact cache", "enabled (probe not run)")
 	}
+	if opts.sharedCache {
+		state := "bypass (no matching user policy)"
+		if c.Policy.Shared.Allows(project.Root, project.Source.Dir, args, outputs) {
+			state = "requires trusted host and complete worker identity"
+		}
+		d.field("Shared cache", state)
+	}
 	if useSccache(cmd, project) {
 		d.field("Rust cache", "sccache requested")
 	}

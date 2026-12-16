@@ -35,6 +35,10 @@ func TestExplainOffline(t *testing.T) {
 		}
 	}
 	t.Chdir(sub)
+	canonical, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := func(path, contents string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
@@ -66,7 +70,18 @@ idle_timeout="2h"
 check=["/bin/false"]
 renew=["/bin/false"]
 create=[%q, "private-token"]
-destroy=[%q]`, filepath.Join(home, "provider"), filepath.Join(home, "provider")))
+destroy=[%q]
+[shared_cache]
+project=%q
+dir="sub"
+command=["make","build"]
+output="bin/app"
+path="/private-token"
+identity="/private-token/helper"
+namespace="test"
+trusted_hosts=["one"]
+max_entry_mib=10
+max_mib=50`, filepath.Join(home, "provider"), filepath.Join(home, "provider"), canonical))
 	check := func(args []string, want ...string) {
 		t.Helper()
 		got, err := run(path, append([]string{"explain"}, args...)...)
@@ -87,6 +102,8 @@ tools=["git"]
 [[artifacts]]
 command=["make","build"]
 paths=["bin/app"]`)
+	check([]string{"--run", "--shared-cache", "--", "make", "build"}, "Shared cache: requires trusted host")
+	check([]string{"--run", "--shared-cache", "--artifact", "bin/app", "--", "make", "other"}, "Shared cache: bypass")
 	check([]string{"--", "nix", "develop", "-c", "cargo", "test", "--", "private-token"}, "Opt-in: nova.toml", "cargo test rule", "Output: compact", "Policy excludes: blocked", "Not candidates: third")
 	check([]string{"--", "nix", "develop", "-c", "make", "check"}, "make check rule", "Output: compact")
 	check([]string{"--", "go", "test"}, "Autoscaling: sandbox (linux/amd64), 2 queued for 15s or wait 45s, 5 starts/day")

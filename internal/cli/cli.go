@@ -249,6 +249,8 @@ func New(version string) *cobra.Command {
 		}
 		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
 		cmd.Flags().StringVar(&opts.cacheProbe, "artifact-cache", "", "reuse one deterministic file; supply a toolchain fingerprint shell command")
+		cmd.Flags().BoolVar(&opts.sharedCache, "shared-cache", false, "request shared result reuse under user policy")
+		cmd.MarkFlagsMutuallyExclusive("shared-cache", "artifact-cache")
 		cmd.Flags().StringArrayVar(&opts.artifacts, "artifact", nil, "retrieve this project-relative output instead of configured paths (repeatable)")
 		cmd.Flags().BoolVar(&opts.noArtifacts, "no-artifacts", false, "skip artifact retrieval")
 		cmd.MarkFlagsMutuallyExclusive("artifact", "no-artifacts")

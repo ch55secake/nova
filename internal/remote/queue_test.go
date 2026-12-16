@@ -29,6 +29,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 	}
 	client.Stderr = io.Discard
 	other := SSH{Host: "other", Stderr: io.Discard}
+	t.Run("shared results", func(t *testing.T) { testSharedResults(t, client, other, d) })
 	t.Run("workspace affinity", func(t *testing.T) { testAffinity(t, client, other, d) })
 	for _, mode := range []string{"cloud", "permanent", "provider failure", "fallback idle"} {
 		t.Run("overflow "+mode, func(t *testing.T) {
