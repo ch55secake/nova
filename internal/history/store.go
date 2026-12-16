@@ -82,6 +82,9 @@ const schema = `
 	CREATE INDEX IF NOT EXISTS by_project ON builds(project, id);
 	CREATE INDEX IF NOT EXISTS by_builder ON builds(builder, id);
 	CREATE INDEX IF NOT EXISTS active ON builds(pid) WHERE pid IS NOT NULL;
+	CREATE TABLE IF NOT EXISTS build_profiles (
+		build_id INTEGER PRIMARY KEY, spans TEXT NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS build_sessions (
 		build_id INTEGER PRIMARY KEY, session TEXT NOT NULL, cache_hit INTEGER
 	);
@@ -205,6 +208,15 @@ func (s *Store) Save(r *build.Run) error {
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
 		return err
 	}
+	if r.Profile && pid == nil {
+		data, err := json.Marshal(r.Spans)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_profiles VALUES(?,?)`, id, string(data)); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -271,6 +283,17 @@ func (s *Store) Get(id int64) (build.Run, error) {
 			err = nil
 		} else if err == nil && r.Session == "" {
 			r.Session = "unknown"
+		}
+	}
+	if err == nil {
+		var data []byte
+		err = s.db.QueryRow(`SELECT spans FROM build_profiles WHERE build_id=?`, id).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return r, nil
+		}
+		if err == nil {
+			r.Profile = true
+			err = json.Unmarshal(data, &r.Spans)
 		}
 	}
 	return r, err

@@ -172,6 +172,19 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 			return holdOutputs(ctx, send, Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit})
 		}
 	}
+	var profile *os.File
+	if req.Profile {
+		var err error
+		profile, err = os.CreateTemp("", "nova-profile-*")
+		if err != nil {
+			if err := send(Event{Type: "diagnostic", Data: []byte("nova: cannot create timing file; using opaque execution\n")}); err != nil {
+				return err
+			}
+		} else {
+			defer func() { _ = profile.Close(); _ = os.Remove(profile.Name()) }()
+			cmd.Env = append(cmd.Environ(), "NOVA_PROFILE="+profile.Name())
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		code := 126
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -185,6 +198,16 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	}
 	err := wait(ctx, cmd)
 	result := Event{Type: "exit", Execution: time.Since(started), CacheHit: cacheHit}
+	if profile != nil {
+		spans, profileErr := readProfile(profile, result.Execution)
+		if profileErr != nil {
+			if err := send(Event{Type: "diagnostic", Data: []byte("nova: invalid timing file; using opaque execution\n")}); err != nil {
+				return err
+			}
+		} else {
+			result.Spans = spans
+		}
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		result.Code = exit.ExitCode()

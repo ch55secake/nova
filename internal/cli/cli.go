@@ -246,6 +246,7 @@ func New(version string) *cobra.Command {
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer", "provision")
 		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")
 		if cmd != explain {
+			cmd.Flags().BoolVar(&opts.profile, "profile", false, "collect tool timings for nova history show ID")
 			cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 		}
 		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")

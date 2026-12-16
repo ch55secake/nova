@@ -32,7 +32,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
-	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench}
+	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
 		s = fallback.Client
@@ -220,6 +220,13 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 			}
 			run.ExitCode, run.Execution = &event.Code, event.Execution
 			run.CacheHit = event.CacheHit
+			if run.Profile && len(event.Spans) > 0 {
+				if _, err := build.Analyze(event.Spans, event.Execution); err == nil {
+					run.Spans = event.Spans
+				} else {
+					_, _ = fmt.Fprintf(diagnostics, "nova: ignoring invalid profile: %v\n", err)
+				}
+			}
 			run.Bench = event.Bench
 			if event.Type == "artifact_error" {
 				if err := run.Enter(build.Retrieving); err != nil {

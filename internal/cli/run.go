@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	profile     bool
 	scale       *config.Policy
 	lease       *lease
 	platform    string
@@ -64,7 +65,7 @@ func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 }
 
 func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alternate config.Builder, argv []string) error {
-	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv}
+	run := &build.Run{Started: time.Now(), Builder: name, Argv: argv, Profile: opts.profile}
 	if opts.result != nil {
 		run.Bench = opts.result.Bench
 		defer func() { *opts.result = *run }()

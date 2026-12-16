@@ -183,11 +183,41 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	d.field("Sync", duration(r.Sync))
 	d.field("Execution", duration(r.Execution))
 	d.field("Retrieval", duration(r.Retrieval))
+	if r.Profile {
+		showProfile(d, r)
+	}
 	d.section("Transfers")
 	d.field("Upload", transferSize(r.Upload))
 	d.field("Download", transferSize(r.Download))
 	for _, a := range r.Artifacts {
 		d.field("Artifact", fmt.Sprintf("%s (%d bytes)", displayArg(a.Path), a.Size))
+	}
+}
+
+func showProfile(d display, r build.Run) {
+	timing, err := build.Analyze(r.Spans, r.Execution)
+	if err != nil || len(r.Spans) == 0 {
+		d.field("Profile", "opaque execution")
+		return
+	}
+	d.field("Covered", timing.Covered)
+	if len(timing.Path) == 0 {
+		d.field("Critical path", "unknown")
+	} else {
+		d.field("Critical path", fmt.Sprintf("%s (declared spans %v)", timing.Critical, timing.Path))
+	}
+	for _, s := range r.Spans {
+		text := fmt.Sprintf("%s +%s measured %s", s.Stage, s.Start, s.Duration)
+		if s.Estimate > 0 {
+			text += fmt.Sprintf(" estimate %s", s.Estimate)
+		}
+		if s.Parent != 0 {
+			text += fmt.Sprintf(" parent %d", s.Parent)
+		}
+		if s.After != nil {
+			text += fmt.Sprintf(" after %v", s.After)
+		}
+		d.field(fmt.Sprintf("Span %d", s.ID), text)
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 11
+const Protocol = 12
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -17,6 +17,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Profile   bool               `json:"profile,omitempty"`
 	Storage   config.Storage     `json:"storage"`
 	Bench     *build.Benchmark   `json:"bench,omitempty"`
 	Protocol  int                `json:"protocol"`
@@ -60,6 +61,7 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
+	Spans     []build.Span     `json:"spans,omitempty"`
 	CacheHit  *bool            `json:"artifact_cache_hit,omitempty"`
 	Bench     *build.Benchmark `json:"bench,omitempty"`
 	Type      string           `json:"type"`
