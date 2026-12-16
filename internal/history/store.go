@@ -91,6 +91,13 @@ const schema = `
 	);
 	CREATE INDEX IF NOT EXISTS recent_routes ON local_routes(started_ns);
 	CREATE INDEX IF NOT EXISTS recent_builds ON builds(started_ns);
+	CREATE TABLE IF NOT EXISTS pressure (
+		build_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, fleet TEXT NOT NULL,
+		queued_ns INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		start_ns INTEGER, provision_ns INTEGER, outcome TEXT NOT NULL DEFAULT 'waiting'
+	);
+	CREATE INDEX IF NOT EXISTS pressure_pool ON pressure(provider, fleet, outcome);
+	CREATE INDEX IF NOT EXISTS pressure_starts ON pressure(provider,start_ns);
 `
 
 func (s *Store) Close() error { return s.db.Close() }

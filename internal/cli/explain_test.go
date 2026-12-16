@@ -57,7 +57,14 @@ host = "three"`)
 		write(filepath.Join(home, name), "#!/bin/sh\necho called >> \"$MARKER\"\nexit 11\n")
 	}
 	write(filepath.Join(cfg, "policy.toml"), fmt.Sprintf(`excluded_hosts=["blocked"]
+[autoscaling]
+enabled=true
+provider="sandbox"
+platform="linux/amd64"
 [providers.sandbox]
+idle_timeout="2h"
+check=["/bin/false"]
+renew=["/bin/false"]
 create=[%q, "private-token"]
 destroy=[%q]`, filepath.Join(home, "provider"), filepath.Join(home, "provider")))
 	check := func(args []string, want ...string) {
@@ -82,6 +89,7 @@ command=["make","build"]
 paths=["bin/app"]`)
 	check([]string{"--", "nix", "develop", "-c", "cargo", "test", "--", "private-token"}, "Opt-in: nova.toml", "cargo test rule", "Output: compact", "Policy excludes: blocked", "Not candidates: third")
 	check([]string{"--", "nix", "develop", "-c", "make", "check"}, "make check rule", "Output: compact")
+	check([]string{"--", "go", "test"}, "Autoscaling: sandbox (linux/amd64), 2 queued for 15s or wait 45s, 5 starts/day")
 	check([]string{"--", "cargo", "fmt"}, "local (cargo fmt edits files")
 	check([]string{"--", "cargo", "test", "--message-format=json"}, "Output: full streams")
 	check([]string{"--", "ruff", "check", "--fix=private-token"}, "local (ruff local-only option --fix)")
@@ -89,7 +97,7 @@ paths=["bin/app"]`)
 	check([]string{"--", "make", "build"}, "Artifacts: bin/app", "disabled by artifact retrieval")
 	check([]string{"--", "rustc", "main.rs", "-o", "demo"}, "Artifacts: sub/demo", "disabled by artifact retrieval")
 	check([]string{"--prefer", "second", "--no-artifacts", "--requires", "go", "--", "make", "build"}, "Artifacts: none", "Primary: second", "preferred", "Fallback: first", "Required tools: git, go")
-	check([]string{"-b", "first", "--", "go", "test"}, "pinned", "disabled by builder pin")
+	check([]string{"-b", "first", "--", "go", "test"}, "pinned", "Autoscaling: disabled by builder pin")
 	check([]string{"--provision", "sandbox", "--artifact", "result", "--artifact-cache", "private-token", "--", "make", "build"}, "Provider: sandbox", "Artifacts: result", "none (provider only)")
 	if _, err := run(path, "explain", "--platform", "darwin/arm64", "--", "make", "test"); err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("conflicting requirement: %v", err)
@@ -108,6 +116,10 @@ paths=["bin/app"]`)
 		t.Fatal(err)
 	}
 	check([]string{"--", "go", "test"}, "last seen darwin/arm64, incompatible if unchanged", "Fallback: second", "unverified")
+	write(filepath.Join(repo, "nova.toml"), "[autoscaling]\nenabled=false\n")
+	check([]string{"--", "go", "test"}, "Autoscaling: disabled by project")
+	write(filepath.Join(repo, "nova.toml"), "[requirements]\nplatform='darwin/arm64'\n")
+	check([]string{"--", "go", "test"}, "Autoscaling: incompatible provider platform")
 	if runs, err := store.List(history.Filter{Limit: 10}); err != nil || len(runs) != 1 {
 		t.Fatalf("unexpected history: %v %v", runs, err)
 	}

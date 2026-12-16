@@ -1,0 +1,205 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/history"
+	"github.com/ch55secake/nova/internal/remote"
+	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/spf13/cobra"
+)
+
+func overflowReason(a config.Autoscaling, p *workspace.Project, req workspace.Requirements, outputs []string) string {
+	switch {
+	case !a.Enabled:
+		return "disabled by user policy"
+	case p.Autoscaling.Enabled != nil && !*p.Autoscaling.Enabled:
+		return "disabled by project"
+	case len(outputs) > 0:
+		return "disabled by artifact retrieval"
+	case req.Platform != "" && req.Platform != a.Platform:
+		return "incompatible provider platform"
+	}
+	return ""
+}
+
+func autoOverflow(policy config.Policy, id int64, primary, alternate string, req workspace.Requirements) remote.Overflow {
+	a := policy.Autoscaling
+	if alternate != "" && alternate < primary {
+		primary, alternate = alternate, primary
+	}
+	fleet := primary + "/" + alternate
+	req.Platform = a.Platform
+	return func(ctx context.Context, diag io.Writer, reserve func(remote.Fallback) error) error {
+		if id == 0 {
+			return fmt.Errorf("no build history; staying on permanent builders")
+		}
+		if err := remote.ValidateRequirements(req); err != nil {
+			return err
+		}
+		l := lease{policy: policy, provider: a.Provider}
+		h, err := l.hooks(diag)
+		if err != nil {
+			return err
+		}
+		p := l.pool(h)
+		store, err := history.Open()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = store.Close() }()
+		q, err := store.Waiting(ctx, id, a.Provider, fleet)
+		if err != nil {
+			return err
+		}
+		started := time.Now()
+		var creating time.Time
+		var provision time.Duration
+		outcome := "failed"
+		defer func() {
+			if ctx.Err() != nil && outcome != "won" {
+				outcome = "withdrawn"
+			}
+			if err := q.Finish(outcome, provision); err != nil {
+				_, _ = fmt.Fprintf(diag, "nova: record overflow: %v\n", err)
+			}
+		}()
+		short, err := q.Short(ctx)
+		if err != nil {
+			return err
+		}
+		pressure, wait, err := a.Durations()
+		if err != nil {
+			return err
+		}
+		deferred := false
+		reason := func() (string, error) {
+			if time.Since(started) >= wait {
+				return "max wait", nil
+			}
+			if deferred {
+				return "", nil
+			}
+			_, sustained, err := q.Demand(ctx, a.MinQueued)
+			if err != nil || sustained < pressure {
+				return "", err
+			}
+			if short {
+				return "short job", nil
+			}
+			return "pressure", nil
+		}
+		// Recheck under the provider gate: another waiter may have created
+		// a machine or won a permanent slot while we waited.
+		retry := errors.New("pressure subsided")
+		p.beforeCreate = func(ctx context.Context) error {
+			why, err := reason()
+			if err != nil {
+				return err
+			}
+			if why == "" || why == "short job" {
+				return retry
+			}
+			if err := q.Trigger(why); err != nil {
+				return err
+			}
+			creating = time.Now()
+			if err := q.Start(ctx, a.Daily, creating); err != nil {
+				outcome = "limited"
+				return err
+			}
+			_, _ = fmt.Fprintf(diag, "nova: %s; starting %s overflow\n", why, a.Provider)
+			return nil
+		}
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			why, err := reason()
+			if err != nil {
+				return err
+			}
+			if why == "short job" {
+				if err := q.Trigger(why); err != nil {
+					return err
+				}
+				deferred = true
+				why = ""
+			}
+			if a.Observe {
+				if why != "" {
+					if err := q.Trigger(why); err != nil {
+						return err
+					}
+					outcome = "would start"
+					_, _ = fmt.Fprintf(diag, "nova: %s; would request %s (observe only)\n", why, a.Provider)
+					return nil
+				}
+			} else if _, statErr := os.Stat(filepath.Join(p.dir, "session.json")); why != "" || statErr == nil {
+				err = p.run(ctx, func(b config.Builder) error {
+					if !creating.IsZero() {
+						provision = time.Since(creating)
+					} else if err := q.Trigger("warm"); err != nil {
+						return err
+					}
+					client := remote.SSH{Host: b.Host, Routes: b.Routes, Requirements: req, Stderr: diag}
+					err := reserve(remote.Fallback{Name: "ephemeral:" + a.Provider, Client: client})
+					if err == nil {
+						outcome = "won"
+					}
+					return err
+				})
+				if !errors.Is(err, retry) {
+					return err
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(max(10*time.Millisecond, min(time.Second, pressure, wait))):
+			}
+		}
+	}
+}
+
+func scaleStats(cmd *cobra.Command, f history.Filter) error {
+	if f.Builder != "" || len(f.Argv) > 0 {
+		return fmt.Errorf("--autoscaling supports --project, --since and --limit only")
+	}
+	if f.Limit < 1 {
+		return fmt.Errorf("--limit must be positive")
+	}
+	s, err := history.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	stats, err := s.ScaleStats(f)
+	if err != nil {
+		return err
+	}
+	if len(stats) == 0 {
+		cmd.Println("No matching autoscaling activity.")
+	}
+	for _, v := range stats {
+		cmd.Printf("%s: %d queued, %d pressure, %d max wait, %d short jobs deferred, %d would start\n", v.Provider, v.Waits, v.Pressure, v.MaxWait, v.Deferred, v.Predicted)
+		cmd.Printf("  %d start attempts, %d overflow builds (%d warm), %d failures, %d limited\n", v.Starts, v.Wins, v.Reused, v.Errors, v.Limited)
+		if v.Provision > 0 {
+			cmd.Printf("  Mean provisioning time: %s\n", duration(v.Provision))
+		}
+		if v.CloudQueue > 0 {
+			cmd.Printf("  Mean overflow queue: %s\n", duration(v.CloudQueue))
+		}
+		if v.PermanentQueue > 0 {
+			cmd.Printf("  Mean permanent queue: %s\n", duration(v.PermanentQueue))
+		}
+	}
+	return nil
+}

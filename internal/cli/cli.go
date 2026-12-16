@@ -222,6 +222,9 @@ func New(version string) *cobra.Command {
 		if err != nil {
 			return opts.reject(cmd, err)
 		}
+		if selected == "" && c.Policy.Autoscaling.Enabled {
+			opts.scale = &c.Policy
+		}
 		return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], args)
 	}
 	run := &cobra.Command{

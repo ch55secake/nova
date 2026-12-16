@@ -22,10 +22,35 @@ type Config struct {
 // Policy is managed separately from mutable registrations. Never load it
 // from the project or a directory selected by --config.
 type Policy struct {
-	Storage   map[string]Storage  `toml:"storage"`
-	Providers map[string]Provider `toml:"providers"`
-	Excluded  []string            `toml:"excluded_hosts"`
-	Routes    map[string][]string `toml:"routes"`
+	Autoscaling Autoscaling         `toml:"autoscaling"`
+	Storage     map[string]Storage  `toml:"storage"`
+	Providers   map[string]Provider `toml:"providers"`
+	Excluded    []string            `toml:"excluded_hosts"`
+	Routes      map[string][]string `toml:"routes"`
+}
+
+type Autoscaling struct {
+	Enabled      bool   `toml:"enabled"`
+	Observe      bool   `toml:"observe_only"`
+	Provider     string `toml:"provider"`
+	Platform     string `toml:"platform"`
+	MinQueued    int    `toml:"min_queued"`
+	Pressure     string `toml:"pressure_duration"`
+	MaxWait      string `toml:"max_wait"`
+	MaxInstances int    `toml:"max_instances"`
+	Daily        int    `toml:"max_starts_per_day"`
+}
+
+func (a Autoscaling) Durations() (time.Duration, time.Duration, error) {
+	pressure, err := time.ParseDuration(a.Pressure)
+	if err != nil || pressure <= 0 {
+		return 0, 0, fmt.Errorf("autoscaling.pressure_duration must be a positive duration")
+	}
+	wait, err := time.ParseDuration(a.MaxWait)
+	if err != nil || wait <= 0 {
+		return 0, 0, fmt.Errorf("autoscaling.max_wait must be a positive duration")
+	}
+	return pressure, wait, nil
 }
 
 type Storage struct {
@@ -94,6 +119,17 @@ func (p Policy) CheckHost(value string) error {
 }
 
 func (c Config) validate() error {
+	if a := c.Policy.Autoscaling; a.Enabled {
+		if c.Policy.Providers[a.Provider].IdleTimeout == "" {
+			return fmt.Errorf("autoscaling requires a configured warm provider")
+		}
+		if a.Platform == "" || a.MinQueued < 1 || a.Daily < 1 || a.MaxInstances != 1 {
+			return fmt.Errorf("autoscaling requires platform, positive min_queued and max_starts_per_day, and max_instances = 1")
+		}
+		if _, _, err := a.Durations(); err != nil {
+			return err
+		}
+	}
 	for name, limits := range c.Policy.Storage {
 		if err := limits.Validate(); err != nil {
 			return fmt.Errorf("storage.%s: %w", name, err)
@@ -148,6 +184,7 @@ func (c Config) validate() error {
 
 func Load(path string) (Config, error) {
 	c := Config{Builders: make(map[string]Builder)}
+	c.Policy.Autoscaling = Autoscaling{MinQueued: 2, Pressure: "15s", MaxWait: "45s", MaxInstances: 1, Daily: 5}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return c, err
