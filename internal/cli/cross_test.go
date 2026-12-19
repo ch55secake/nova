@@ -60,6 +60,8 @@ func TestCrossRejectsBeforeProvisioning(t *testing.T) {
 		want string
 	}{
 		{nil, "--bin"},
+		{[]string{"--bin", "app", "--macos-min", "latest"}, "--macos-min"},
+		{[]string{"--bin", "app", "--sdk-root", "relative"}, "--sdk-root"},
 		{[]string{"--bin", "../other"}, "--bin"},
 		{[]string{"--bin", "app", "-p", "--help"}, "--package"},
 		{[]string{"--bin", "app", "--target", "unknown"}, "unsupported macOS target"},
@@ -137,5 +139,14 @@ func TestLocalPackaging(t *testing.T) {
 	x.packager = "local packager"
 	if _, err := x.plan(dir, &opts); err == nil {
 		t.Fatal("accepted relative packager")
+	}
+}
+
+func TestCrossSDK(t *testing.T) {
+	x := crossOptions{target: "aarch64-apple-darwin", bin: "app", sdkRoot: "/opt/Apple SDK/MacOSX.sdk", minimum: "13.0", nix: true}
+	argv, err := x.plan(t.TempDir(), &runOptions{})
+	want := []string{"nix", "develop", "-c", "env", "SDKROOT=" + x.sdkRoot, "MACOSX_DEPLOYMENT_TARGET=13.0", "cargo", "zigbuild"}
+	if err != nil || len(argv) < len(want) || !slices.Equal(argv[:len(want)], want) {
+		t.Fatalf("got %q, %v", argv, err)
 	}
 }

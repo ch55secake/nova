@@ -26,6 +26,12 @@ file target/x86_64-apple-darwin/debug/hello
 
 `--platform` selects the builder OS and architecture independently of the Rust target. Cargo runs with `--locked --target-dir target` in the current project subdirectory. Output is `target/<target>/<debug-or-release>/<bin>` under that directory. Use `--json` for Nova's normal event stream. To invoke the unrelated Rust cross tool directly, use `nova run -- cross build`.
 
+For a project with native framework dependencies, provide the path to an SDK you are authorized to use on the builder and set the deployment target. These flags set `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET` for Cargo. Nova does not copy an SDK from your Mac.
+
+```sh
+nova cross --bin desktop --macos-min 13.0 --sdk-root /opt/MacOSX.sdk --release
+```
+
 ## Local packaging
 
 For a project with an existing packaging or signing script, pass its absolute path on the command line. The executable runs locally in the invocation directory with the absolute path of the downloaded binary as its only argument. Nova passes the argument directly without a shell. Only select a trusted executable outside the output tree. No project configuration can opt you into local execution.

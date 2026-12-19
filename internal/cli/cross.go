@@ -19,6 +19,7 @@ import (
 )
 
 type crossOptions struct {
+	sdkRoot, minimum           string
 	target, bin, pkg, packager string
 	release, setup, nix        bool
 }
@@ -51,6 +52,8 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 	f.BoolVar(&cross.release, "release", false, "build the release profile")
 	f.BoolVar(&cross.setup, "setup", false, "add the target via rustup and fetch Zig and cargo-zigbuild via uv on the builder")
 	f.BoolVar(&cross.nix, "nix", false, "use the project's Nix development shell on the builder")
+	f.StringVar(&cross.sdkRoot, "sdk-root", "", "absolute macOS SDK directory on the builder")
+	f.StringVar(&cross.minimum, "macos-min", "", "minimum macOS version, for example 13.0")
 	f.StringVar(&cross.packager, "package-with", "", "absolute path of a local executable to receive the downloaded binary path")
 	f.StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
 	f.StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
@@ -59,6 +62,8 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 	cmd.MarkFlagsMutuallyExclusive("setup", "nix")
 	return cmd
 }
+
+var macOSVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 
 var cargoName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]*$")
 
@@ -75,7 +80,23 @@ func (x crossOptions) plan(cwd string, opts *runOptions) ([]string, error) {
 	if !cargoName.MatchString(x.bin) || (x.pkg != "" && !cargoName.MatchString(x.pkg)) {
 		return nil, fmt.Errorf("provide --bin NAME and optional --package NAME using letters, numbers, underscores or hyphens")
 	}
-	argv := []string{"cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin}
+	var argv []string
+	if x.sdkRoot != "" || x.minimum != "" {
+		argv = append(argv, "env")
+		if x.sdkRoot != "" {
+			if !filepath.IsAbs(x.sdkRoot) {
+				return nil, fmt.Errorf("--sdk-root requires an absolute path on the builder")
+			}
+			argv = append(argv, "SDKROOT="+x.sdkRoot)
+		}
+		if x.minimum != "" {
+			if !macOSVersion.MatchString(x.minimum) {
+				return nil, fmt.Errorf("--macos-min requires a version such as 13.0")
+			}
+			argv = append(argv, "MACOSX_DEPLOYMENT_TARGET="+x.minimum)
+		}
+	}
+	argv = append(argv, "cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin)
 	if x.pkg != "" {
 		argv = append(argv, "--package", x.pkg)
 	}
