@@ -3,6 +3,12 @@ name: Release
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/*-release.sh
+      - .github/scripts/install-conflux.sh
+      - conflux.toml
   workflow_dispatch:
     inputs:
       version:
@@ -10,23 +16,112 @@ on:
         type: string
         required: false
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  package:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      artifact: ${{ steps.package.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - run: bash .github/scripts/install-conflux.sh
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+        with:
+          version: v2.20.6
+          install-only: true
+      - name: Rehearse on the PR merge commit in this checkout only
+        if: github.event_name == 'pull_request'
+        run: git switch -C main "$GITHUB_SHA"
+      - name: Check for a previously tagged run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag=$(git tag --points-at HEAD | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/')
+          if [[ -n "$tag" ]]; then
+            [[ -z "$VERSION" || "v$VERSION" == "$tag" ]]
+            conflux verify --tag "$tag" || {
+              echo "::error::Check $tag and rerun the original failed release job to reuse its archives."
+              exit 1
+            }
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            latest=$(git tag --merged HEAD --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++')
+            if [[ "$latest" != "$(gh release view --json tagName --jq .tagName)" ]]; then
+              echo "::error::Reconcile $latest with the latest published release before choosing a new version."
+              exit 1
+            fi
+          fi
+      - name: Build workers, package Nova and verify the archives
+        if: steps.source.outputs.published != 'true'
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          conflux release --version "$VERSION" --apply
+          tag=$(jq -er .Tag release.json)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "artifact=nova-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main' && steps.package.outputs.tag != ''
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: |
+            release.json
+            dist/
+          if-no-files-found: error
+
   release:
-    if: github.ref == 'refs/heads/main'
-    uses: ch55secake/cheesecake-factory/.github/workflows/release.yml@f7910827c4135986494b97b810b71a109d7abb04
-    with:
-      binary-name: nova
-      prepare-target: workers
-      build-package: ./cmd/nova
-      cgo-enabled: '0'
-      ldflags: -s -w -X main.version={{.Version}}
-      version: ${{ inputs.version || '' }}
-      targets: >-
-        [{"goos":"darwin","goarch":"amd64"},{"goos":"darwin","goarch":"arm64"},
-         {"goos":"linux","goarch":"amd64"},{"goos":"linux","goarch":"arm64"}]
+    needs: package
+    if: github.ref == 'refs/heads/main' && needs.package.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/install-conflux.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+      - name: Publish only the verified handoff for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" \
+            '.Commit == $sha and .Repository == $repo and .Tag == $tag' release.json
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          conflux stage verify
+          git update-ref "refs/conflux/releases/$TAG" "$GITHUB_SHA" ""
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG")" = "$GITHUB_SHA"
+          else
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            git update-ref "refs/tags/$TAG" "$GITHUB_SHA" ""
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          conflux stage publish --github
+          conflux verify --tag "$TAG"
 
   homebrew:
     needs: release

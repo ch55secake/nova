@@ -1,4 +1,8 @@
 /nova
 /bin/
+/.conflux-go-*/
+/dist/
+/release.json
+/release.json.lock/
 /internal/remote/assets/nova-worker-*
 .DS_Store
