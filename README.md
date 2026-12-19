@@ -45,6 +45,8 @@ to compare [observed session activity](docs/configuration.md#agent-sessions).
 Run `nova explain -- cargo test` to [inspect routing](docs/configuration.md#explain-routing)
 without contacting a builder.
 
+To cross-compile Rust executables for Apple Silicon or Intel Macs, see [macOS cross-compilation](docs/cross.md).
+
 ## Examples
 
 ```sh
