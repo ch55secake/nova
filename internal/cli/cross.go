@@ -1,0 +1,123 @@
+package cli
+
+import (
+	"debug/macho"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/workspace"
+	"github.com/spf13/cobra"
+)
+
+type crossOptions struct {
+	target, bin, pkg    string
+	release, setup, nix bool
+}
+
+func crossCommand(resolve resolver, c *config.Config, selected *string, opts *runOptions) *cobra.Command {
+	var cross crossOptions
+	var provider string
+	cmd := &cobra.Command{
+		Use:     "cross --bin NAME [flags]",
+		Short:   "Cross-compile a Rust binary for macOS and retrieve the Mach-O executable",
+		Args:    cobra.NoArgs,
+		Example: "  nova cross --provision boat --bin hello --setup --release",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return opts.reject(cmd, err)
+			}
+			run := *opts
+			argv, err := cross.plan(cwd, &run)
+			if err != nil {
+				return run.reject(cmd, err)
+			}
+			return run.dispatch(cmd, argv, resolve, c, *selected, provider)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&cross.bin, "bin", "", "Cargo binary name (required)")
+	f.StringVarP(&cross.pkg, "package", "p", "", "Cargo workspace package")
+	f.StringVar(&cross.target, "target", "aarch64-apple-darwin", "Rust target (aarch64-apple-darwin or x86_64-apple-darwin)")
+	f.BoolVar(&cross.release, "release", false, "build the release profile")
+	f.BoolVar(&cross.setup, "setup", false, "add the target via rustup and fetch Zig and cargo-zigbuild via uv on the builder")
+	f.BoolVar(&cross.nix, "nix", false, "use the project's Nix development shell on the builder")
+	f.StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
+	f.StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
+	f.BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
+	f.Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
+	cmd.MarkFlagsMutuallyExclusive("setup", "nix")
+	return cmd
+}
+
+var cargoName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]*$")
+
+func (x crossOptions) plan(cwd string, opts *runOptions) ([]string, error) {
+	var cpu macho.Cpu
+	switch x.target {
+	case "aarch64-apple-darwin":
+		cpu = macho.CpuArm64
+	case "x86_64-apple-darwin":
+		cpu = macho.CpuAmd64
+	default:
+		return nil, fmt.Errorf("unsupported macOS target %q", x.target)
+	}
+	if !cargoName.MatchString(x.bin) || (x.pkg != "" && !cargoName.MatchString(x.pkg)) {
+		return nil, fmt.Errorf("provide --bin NAME and optional --package NAME using letters, numbers, underscores or hyphens")
+	}
+	argv := []string{"cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin}
+	if x.pkg != "" {
+		argv = append(argv, "--package", x.pkg)
+	}
+	profile := "debug"
+	if x.release {
+		profile = "release"
+		argv = append(argv, "--release")
+	}
+	path, err := workspace.RelativeOutput(cwd, filepath.Join("target", x.target, profile, x.bin))
+	if err != nil {
+		return nil, err
+	}
+	opts.artifacts = []string{path}
+	opts.verifyArtifact = func(root *os.Root, name string) error { return verifyMachO(root, name, cpu) }
+	switch {
+	case x.setup:
+		opts.tools = []string{"rustup", "uv", "cargo"}
+		argv = append([]string{"sh", "-ec", `rustup target add "$1"; shift; exec uv run --no-project --with cargo-zigbuild==0.25.1 --with ziglang==0.14.1 "$@"`, "nova-cross", x.target}, argv...)
+	case x.nix:
+		opts.tools = []string{"nix"}
+		argv = append([]string{"nix", "develop", "-c"}, argv...)
+	default:
+		opts.tools = []string{"cargo", "cargo-zigbuild"}
+	}
+	return argv, nil
+}
+
+func verifyMachO(root *os.Root, name string, cpu macho.Cpu) error {
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return fmt.Errorf("expected an executable file")
+	}
+	var header [32]byte
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		return fmt.Errorf("read Mach-O header: %w", err)
+	}
+	u32 := binary.LittleEndian.Uint32
+	if u32(header[:]) != macho.Magic64 || macho.Cpu(u32(header[4:])) != cpu || macho.Type(u32(header[12:])) != macho.TypeExec {
+		return fmt.Errorf("expected a 64-bit Mach-O executable for %s", cpu)
+	}
+	return nil
+}
