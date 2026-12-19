@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/remote"
@@ -19,6 +20,7 @@ import (
 )
 
 type crossOptions struct {
+	jobs                       uint
 	sdkRoot, minimum           string
 	target, bin, pkg, packager string
 	release, setup, nix        bool
@@ -46,6 +48,7 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 		},
 	}
 	f := cmd.Flags()
+	f.UintVarP(&cross.jobs, "jobs", "j", 0, "parallel Cargo jobs on the builder (zero uses the Cargo default)")
 	f.StringVar(&cross.bin, "bin", "", "Cargo binary name (required)")
 	f.StringVarP(&cross.pkg, "package", "p", "", "Cargo workspace package")
 	f.StringVar(&cross.target, "target", "aarch64-apple-darwin", "Rust target (aarch64-apple-darwin or x86_64-apple-darwin)")
@@ -97,6 +100,9 @@ func (x crossOptions) plan(cwd string, opts *runOptions) ([]string, error) {
 		}
 	}
 	argv = append(argv, "cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin)
+	if x.jobs > 0 {
+		argv = append(argv, "--jobs", strconv.FormatUint(uint64(x.jobs), 10))
+	}
 	if x.pkg != "" {
 		argv = append(argv, "--package", x.pkg)
 	}

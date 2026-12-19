@@ -22,8 +22,8 @@ func TestCrossPlan(t *testing.T) {
 	if err := os.Mkdir(cwd, 0700); err != nil {
 		t.Fatal(err)
 	}
-	x := crossOptions{target: "aarch64-apple-darwin", bin: "my-tool", pkg: "tools", release: true}
-	want := []string{"cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin, "--package", "tools", "--release"}
+	x := crossOptions{target: "aarch64-apple-darwin", bin: "my-tool", pkg: "tools", jobs: 1, release: true}
+	want := []string{"cargo", "zigbuild", "--locked", "--target", x.target, "--target-dir", "target", "--bin", x.bin, "--jobs", "1", "--package", "tools", "--release"}
 	for _, mode := range []string{"prepared", "nix", "setup"} {
 		t.Run(mode, func(t *testing.T) {
 			x.nix, x.setup = mode == "nix", mode == "setup"

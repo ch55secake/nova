@@ -24,7 +24,7 @@ nova cross --bin hello -p tools --target x86_64-apple-darwin --setup
 file target/x86_64-apple-darwin/debug/hello
 ```
 
-`--platform` selects the builder OS and architecture independently of the Rust target. Cargo runs with `--locked --target-dir target` in the current project subdirectory. Output is `target/<target>/<debug-or-release>/<bin>` under that directory. Use `--json` for Nova's normal event stream. To invoke the unrelated Rust cross tool directly, use `nova run -- cross build`.
+`--platform` selects the builder OS and architecture independently of the Rust target. Cargo runs with `--locked --target-dir target` in the current project subdirectory. Output is `target/<target>/<debug-or-release>/<bin>` under that directory. On memory-constrained builders, use `--jobs 1` to compile one crate at a time. This limits Cargo concurrency within a single Nova job. Use `--json` for Nova's normal event stream. To invoke the unrelated Rust cross tool directly, use `nova run -- cross build`.
 
 For a project with native framework dependencies, provide the path to an SDK you are authorized to use on the builder and set the deployment target. These flags set `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET` for Cargo. Nova does not copy an SDK from your Mac.
 
