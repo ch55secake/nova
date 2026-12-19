@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"debug/macho"
 	"encoding/binary"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ch55secake/nova/internal/remote"
 )
 
 func TestCrossPlan(t *testing.T) {
@@ -111,5 +114,28 @@ func TestCrossHeader(t *testing.T) {
 		if err := opts.verifyArtifact(root, tc.name); (err == nil) != (tc.name == "ok") {
 			t.Errorf("%s: %v", tc.name, err)
 		}
+	}
+}
+
+func TestLocalPackaging(t *testing.T) {
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "local packager")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf '%s' \"$1\"\necho diagnostic >&2\nexit 17\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	x := crossOptions{target: "aarch64-apple-darwin", bin: "example", packager: tool}
+	var opts runOptions
+	if _, err := x.plan(dir, &opts); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	binary := filepath.Join(dir, "with space; echo should-not-run")
+	err := packageLocal(t.Context(), remote.Streams{Stdout: &out, Stderr: &diag}, opts.localPackage, binary)
+	if err != ExitCode(17) || out.String() != binary || !strings.HasPrefix(diag.String(), "diagnostic\n") {
+		t.Fatalf("status %v, stdout %q, stderr %q", err, out.String(), diag.String())
+	}
+	x.packager = "local packager"
+	if _, err := x.plan(dir, &opts); err == nil {
+		t.Fatal("accepted relative packager")
 	}
 }

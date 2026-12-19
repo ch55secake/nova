@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	localPackage   string
 	verifyArtifact func(*os.Root, string) error
 	sharedCache    bool
 	shared         *config.SharedCache
@@ -157,9 +158,14 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			return nil
 		}
 		if opts.lease != nil {
-			return opts.lease.run(cmd.Context(), cmd.ErrOrStderr(), execute)
+			err = opts.lease.run(cmd.Context(), cmd.ErrOrStderr(), execute)
+		} else {
+			err = execute(builder)
 		}
-		return execute(builder)
+		if err == nil && opts.localPackage != "" {
+			return packageLocal(cmd.Context(), streams, opts.localPackage, filepath.Join(project.Root, outputs[0]))
+		}
+		return err
 	})
 }
 

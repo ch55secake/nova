@@ -1,22 +1,26 @@
 package cli
 
 import (
+	"context"
 	"debug/macho"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/remote"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
 type crossOptions struct {
-	target, bin, pkg    string
-	release, setup, nix bool
+	target, bin, pkg, packager string
+	release, setup, nix        bool
 }
 
 func crossCommand(resolve resolver, c *config.Config, selected *string, opts *runOptions) *cobra.Command {
@@ -47,6 +51,7 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 	f.BoolVar(&cross.release, "release", false, "build the release profile")
 	f.BoolVar(&cross.setup, "setup", false, "add the target via rustup and fetch Zig and cargo-zigbuild via uv on the builder")
 	f.BoolVar(&cross.nix, "nix", false, "use the project's Nix development shell on the builder")
+	f.StringVar(&cross.packager, "package-with", "", "absolute path of a local executable to receive the downloaded binary path")
 	f.StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
 	f.StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
 	f.BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
@@ -83,6 +88,27 @@ func (x crossOptions) plan(cwd string, opts *runOptions) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if x.packager != "" {
+		if !filepath.IsAbs(x.packager) {
+			return nil, fmt.Errorf("--package-with requires an absolute executable path")
+		}
+		tool, err := exec.LookPath(x.packager)
+		if err != nil {
+			return nil, fmt.Errorf("local packager: %w", err)
+		}
+		tool, err = filepath.EvalSymlinks(tool)
+		if err != nil {
+			return nil, fmt.Errorf("resolve local packager: %w", err)
+		}
+		target, err := filepath.Abs(filepath.Join(cwd, "target"))
+		if err != nil {
+			return nil, err
+		}
+		if rel, err := filepath.Rel(target, tool); err == nil && filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("choose a local packager outside target/")
+		}
+		opts.localPackage = tool
+	}
 	opts.artifacts = []string{path}
 	opts.verifyArtifact = func(root *os.Root, name string) error { return verifyMachO(root, name, cpu) }
 	switch {
@@ -118,6 +144,19 @@ func verifyMachO(root *os.Root, name string, cpu macho.Cpu) error {
 	u32 := binary.LittleEndian.Uint32
 	if u32(header[:]) != macho.Magic64 || macho.Cpu(u32(header[4:])) != cpu || macho.Type(u32(header[12:])) != macho.TypeExec {
 		return fmt.Errorf("expected a 64-bit Mach-O executable for %s", cpu)
+	}
+	return nil
+}
+
+func packageLocal(ctx context.Context, streams remote.Streams, tool, binary string) error {
+	cmd := exec.CommandContext(ctx, tool, binary)
+	cmd.Stdout, cmd.Stderr = streams.Stdout, streams.Stderr
+	if err := cmd.Run(); err != nil {
+		if failed, ok := errors.AsType[*exec.ExitError](err); ok && failed.ExitCode() > 0 {
+			_, _ = fmt.Fprintf(streams.Stderr, "nova: local packaging with %s failed: %v\n", tool, err)
+			return ExitCode(failed.ExitCode())
+		}
+		return fmt.Errorf("local packaging: %w", err)
 	}
 	return nil
 }
