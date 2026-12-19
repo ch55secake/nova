@@ -232,6 +232,9 @@ func New(version string) *cobra.Command {
 	}
 	run.Flags().SetInterspersed(false)
 	explain := explainCommand(resolve, &c, &opts)
+	cross := crossCommand(resolve, &c, &selected, &opts)
+	root.AddCommand(cross)
+	cross.MarkFlagsMutuallyExclusive("builder", "provision")
 	root.AddCommand(graphCommand(resolve, &c))
 	root.AddCommand(storageCommand(resolve, false), storageCommand(resolve, true))
 	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand(), explain)

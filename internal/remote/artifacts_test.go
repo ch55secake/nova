@@ -127,6 +127,13 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 		t.Fatalf("retry: %d, %v", code, err)
 	}
 	checkFile("target/out", "changed")
+	rejected := errors.New("unexpected binary architecture")
+	client.VerifyArtifact = func(_ *os.Root, _ string) error { return rejected }
+	if _, err := run("printf invalid > target/out", "target/out"); !errors.Is(err, rejected) {
+		t.Fatalf("artifact verification: %v", err)
+	}
+	client.VerifyArtifact = nil
+	checkFile("target/out", "changed")
 
 	if _, err := run("ln -s .. outside", "outside/files.json"); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("expected remote symlink rejection, got %v", err)

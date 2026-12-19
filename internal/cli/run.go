@@ -40,20 +40,22 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
-	sharedCache bool
-	shared      *config.SharedCache
-	profile     bool
-	scale       *config.Policy
-	lease       *lease
-	platform    string
-	tools       []string
-	cacheProbe  string
-	snapshot    *workspace.Project
-	result      *build.Run
-	json        bool
-	compact     bool
-	artifacts   []string
-	noArtifacts bool
+	localPackage   string
+	verifyArtifact func(*os.Root, string) error
+	sharedCache    bool
+	shared         *config.SharedCache
+	profile        bool
+	scale          *config.Policy
+	lease          *lease
+	platform       string
+	tools          []string
+	cacheProbe     string
+	snapshot       *workspace.Project
+	result         *build.Run
+	json           bool
+	compact        bool
+	artifacts      []string
+	noArtifacts    bool
 }
 
 // Configuration and builder selection can fail before there is a history row.
@@ -129,7 +131,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		execute := func(builder config.Builder) error {
 			connect := func(b config.Builder) remote.SSH {
-				return remote.SSH{Host: b.Host, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
 			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)
@@ -156,9 +158,14 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			return nil
 		}
 		if opts.lease != nil {
-			return opts.lease.run(cmd.Context(), cmd.ErrOrStderr(), execute)
+			err = opts.lease.run(cmd.Context(), cmd.ErrOrStderr(), execute)
+		} else {
+			err = execute(builder)
 		}
-		return execute(builder)
+		if err == nil && opts.localPackage != "" {
+			return packageLocal(cmd.Context(), streams, opts.localPackage, filepath.Join(project.Root, outputs[0]))
+		}
+		return err
 	})
 }
 
