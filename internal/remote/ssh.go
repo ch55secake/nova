@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -16,14 +17,15 @@ import (
 )
 
 type SSH struct {
-	Shared       *config.SharedCache
-	Affinity     func(context.Context, string, build.WorkspaceHint, string, build.WorkspaceHint) *build.Affinity
-	Overflow     Overflow
-	Storage      config.Storage
-	Requirements workspace.Requirements
-	Host         string
-	Routes       []string
-	Stderr       io.Writer
+	VerifyArtifact func(*os.Root, string) error
+	Shared         *config.SharedCache
+	Affinity       func(context.Context, string, build.WorkspaceHint, string, build.WorkspaceHint) *build.Affinity
+	Overflow       Overflow
+	Storage        config.Storage
+	Requirements   workspace.Requirements
+	Host           string
+	Routes         []string
+	Stderr         io.Writer
 }
 
 // Race only the read-only platform probe. All subsequent SSH, Git and rsync

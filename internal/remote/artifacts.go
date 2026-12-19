@@ -86,6 +86,11 @@ func (s SSH) retrieveInto(ctx context.Context, run *build.Run, source string, pa
 		if err != nil {
 			return fmt.Errorf("verify artifacts: %w", err)
 		}
+		if s.VerifyArtifact != nil {
+			if err := s.VerifyArtifact(tree, path); err != nil {
+				return fmt.Errorf("verify artifact %q: %w", path, err)
+			}
+		}
 		sizes[path] = size
 	}
 	if err := installArtifacts(ctx, local, stage, paths); err != nil {
