@@ -1,0 +1,20 @@
+repository = "ch55secake/nova"
+
+[artifacts]
+archive = "nova_{version}_{os}_{arch}.tar.gz"
+checksums = "checksums.txt"
+targets = ["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"]
+
+[release]
+build = ["make", "workers"]
+package = ["conflux", "package", "go", "--binary", "nova", "--main", "./cmd/nova"]
+verify = ["bash", ".github/scripts/verify-release.sh"]
+
+[homebrew]
+tap = "ch55secake/homebrew-tap"
+formula = "Formula/n/nova.rb"
+branch = "automation/nova-formula"
+
+[[homebrew.resources]]
+name = "boat"
+path = "contrib/providers/boat.py"
