@@ -95,6 +95,13 @@ func TestRoutingAcrossWorktrees(t *testing.T) {
 	}
 	export(detached, "disabled", "disable")
 	export(repo, "disabled", "status")
+	export(home, "true", "enable", "--global")
+	export(older, "disabled", "status")
+	export(clone, "Automatic export: clone", "status")
+	export(repo, "Global default", "inherit")
+	export(detached, "Automatic export: repo-", "status")
+	export(home, "false", "disable", "--global")
+	export(older, "disabled", "status")
 	git("-C", repo, "worktree", "remove", detached)
 	check(sub, "disabled (no opt-in)", "disable")
 	check(repo, "enabled (nova.toml)", "status")
