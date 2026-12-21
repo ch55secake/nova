@@ -109,7 +109,21 @@ secret-tool store --label='Nova Resonance' service ingest.caelurium.dev account 
 ```
 
 Enter the pair at the password prompt. Nova retrieves it for each nonempty
-batch. To export future builds, run this once inside the Git repository:
+batch. Automatic export is off by default. To export future Nova builds
+across all current and future Git repositories for this user, run once:
+
+```sh
+nova history export enable --global
+```
+
+This shares the lowercased primary checkout directory name as the project
+alias, including for linked worktrees. Names outside the alias format use
+`repo-` plus a local identifier. Repositories with the same name appear
+together. Use an explicit alias to distinguish them. `status --global`
+shows the default and `disable --global` removes it. Explicit per-repository
+settings take precedence and survive changes to the global default.
+
+To select just one repository or override the default, run inside it:
 
 ```sh
 nova history export enable --as caelum
@@ -128,7 +142,8 @@ queued entries per repository are retained. The next build retries failed
 uploads, or use `nova history export flush` to retry and see errors now.
 `nova history export disable` stops future uploads and clears pending
 entries; an in-flight request may finish. Changing the alias or builder
-preference also discards queued entries.
+preference also discards queued entries. Run `nova history export inherit`
+to remove an override or exclusion and use the global default again.
 
 For older builds, select the exact directory name shown in history:
 

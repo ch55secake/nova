@@ -16,13 +16,29 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func exportAlias(id, name string) string {
+	if resonance.ValidAlias(name) {
+		return name
+	}
+	if len(id) < 12 {
+		return ""
+	}
+	return "repo-" + id[:12]
+}
+
 func exportControls() []*cobra.Command {
 	var alias string
-	var builders bool
+	var builders, global bool
 	control := func(cmd *cobra.Command, _ []string) error {
-		r, err := workspace.DiscoverRouting(cmd.Context(), ".")
-		if err != nil {
-			return err
+		repo := history.GlobalExport
+		var name string
+		if !global {
+			r, err := workspace.DiscoverRouting(cmd.Context(), ".")
+			if err != nil {
+				return err
+			}
+			repo = r.RepositoryID
+			name = exportAlias(repo, r.RepositoryName)
 		}
 		store, err := history.Open()
 		if err != nil {
@@ -31,21 +47,35 @@ func exportControls() []*cobra.Command {
 		defer func() { _ = store.Close() }()
 		switch cmd.Name() {
 		case "enable":
-			if !resonance.ValidAlias(alias) {
+			if global {
+				alias = history.GlobalExport
+			} else if !resonance.ValidAlias(alias) {
 				return fmt.Errorf("specify a registered project alias with --as")
 			}
-			err = store.SetExport(r.RepositoryID, alias, builders)
+			err = store.SetExport(repo, alias, builders)
 		case "disable":
-			err = store.SetExport(r.RepositoryID, "", false)
+			err = store.SetExport(repo, "", false)
+		case "inherit":
+			err = store.InheritExport(repo)
 		case "flush":
-			err = flushExports(cmd.Context(), store, r.RepositoryID)
+			err = flushExports(cmd.Context(), store, repo)
 		}
 		if err != nil {
 			return err
 		}
-		c, err := store.ExportConfig(r.RepositoryID)
+		c, err := store.ExportConfig(repo)
 		if err != nil {
 			return err
+		}
+		if global {
+			cmd.Printf("Global automatic export: %t (include builders: %t)\n", c.Alias != "", c.Builders)
+			return nil
+		}
+		if c.Inherited {
+			if c.Alias == "" {
+				c.Alias = name
+			}
+			cmd.Print("Global default · ")
 		}
 		if c.Alias == "" {
 			cmd.Println("Automatic export disabled.")
@@ -55,12 +85,17 @@ func exportControls() []*cobra.Command {
 		return nil
 	}
 	enable := &cobra.Command{Use: "enable", Short: "Export future builds from this repository and its worktrees", Args: cobra.NoArgs, RunE: control}
-	enable.Flags().StringVar(&alias, "as", "", "registered Resonance project alias (required)")
+	enable.Flags().StringVar(&alias, "as", "", "registered Resonance project alias")
+	enable.Flags().BoolVar(&global, "global", false, "export all Git repositories using primary checkout names as aliases")
+	enable.MarkFlagsMutuallyExclusive("as", "global")
 	enable.Flags().BoolVar(&builders, "include-builders", false, "include registered builder aliases")
+	disable := &cobra.Command{Use: "disable", Short: "Exclude this repository and discard pending uploads", Args: cobra.NoArgs, RunE: control}
+	disable.Flags().BoolVar(&global, "global", false, "turn off the default, keeping explicit repository settings")
+	status := &cobra.Command{Use: "status", Short: "Show automatic export settings and queue size", Args: cobra.NoArgs, RunE: control}
+	status.Flags().BoolVar(&global, "global", false, "show the default for all Git repositories")
 	return []*cobra.Command{
-		enable,
-		{Use: "disable", Short: "Stop automatic export and discard pending uploads", Args: cobra.NoArgs, RunE: control},
-		{Use: "status", Short: "Show automatic export settings and queue size", Args: cobra.NoArgs, RunE: control},
+		enable, disable, status,
+		{Use: "inherit", Short: "Remove this repository's override and follow the global default", Args: cobra.NoArgs, RunE: control},
 		{Use: "flush", Short: "Retry pending uploads for this repository", Args: cobra.NoArgs, RunE: control},
 		{Use: "drain ID", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args[0]) != 64 || !resonance.ValidAlias(args[0]) {

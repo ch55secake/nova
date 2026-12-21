@@ -116,6 +116,9 @@ const schema = `
 		build_id INTEGER PRIMARY KEY, repository TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS export_pending ON export_queue(repository,build_id);
+	CREATE TABLE IF NOT EXISTS export_names (
+		repository TEXT PRIMARY KEY, alias TEXT NOT NULL
+	);
 `
 
 func (s *Store) Close() error { return s.db.Close() }

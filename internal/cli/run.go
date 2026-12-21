@@ -123,6 +123,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
 		run.Workspace = project.Source.ID
 		run.RepositoryID = project.RepositoryID
+		run.RepositoryName = project.RepositoryName
 		run.TrackWorkspace = opts.snapshot == nil && opts.lease == nil && run.Bench == nil
 		project.Source.Sccache = run.Bench == nil && useSccache(cmd, project)
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
@@ -274,7 +275,7 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 	save()
 	if historyErr != nil {
 		cmd.PrintErrf("nova: record build history: %v\n", historyErr)
-	} else if store.QueueExport(run.RepositoryID, run.ID) {
+	} else if store.QueueProjectExport(run.RepositoryID, exportAlias(run.RepositoryID, run.RepositoryName), run.ID) {
 		startExport(run.RepositoryID)
 	}
 	if logs != nil {
