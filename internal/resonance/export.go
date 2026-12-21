@@ -1,0 +1,170 @@
+// Package resonance exports only allowlisted phase data from completed history.
+package resonance
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/ch55secake/nova/internal/build"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
+	resource "go.opentelemetry.io/proto/otlp/resource/v1"
+	trace "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+const endpoint = "https://ingest.caelurium.dev/v1/traces"
+
+var aliasPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func ValidAlias(s string) bool { return aliasPattern.MatchString(s) }
+
+func Completed(r build.Run) bool {
+	switch r.Status {
+	case "succeeded", "failed", "cancelled", "interrupted":
+		return true
+	}
+	return false
+}
+
+func text(key, value string) *common.KeyValue {
+	return &common.KeyValue{Key: key, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: value}}}
+}
+
+func number(key string, value int64) *common.KeyValue {
+	return &common.KeyValue{Key: key, Value: &common.AnyValue{Value: &common.AnyValue_IntValue{IntValue: value}}}
+}
+
+func category(argv []string) string {
+	if len(argv) >= 2 {
+		switch argv[0] {
+		case "cargo", "go", "make", "npm", "uv":
+			switch argv[1] {
+			case "build", "test", "check", "lint":
+				return argv[1]
+			case "bench", "benchmark":
+				return "benchmark"
+			case "clippy", "vet":
+				return "lint"
+			case "pytest":
+				return "test"
+			}
+		}
+	}
+	return "other"
+}
+
+func spans(r build.Run, project string, builders bool) []*trace.Span {
+	if !Completed(r) || r.Started.UnixNano() <= 0 || !ValidAlias(project) {
+		return nil
+	}
+	// Stable on replay. Never derive correlation IDs from command or session text.
+	key := sha256.Sum256([]byte(fmt.Sprintf("nova:%s:%d:%d", project, r.ID, r.Started.UnixNano())))
+	outcome := "failure"
+	switch r.Status {
+	case "succeeded":
+		outcome = "success"
+	case "cancelled", "interrupted":
+		outcome = "cancelled"
+	}
+	attrs := []*common.KeyValue{
+		text("resonance.project", project),
+		text("resonance.task", hex.EncodeToString(key[16:])),
+		text("resonance.build", hex.EncodeToString(key[:16])),
+		number("resonance.attempt", 1),
+		text("resonance.outcome", outcome),
+		text("resonance.category", category(r.Argv)),
+	}
+	if builders && ValidAlias(r.Builder) {
+		attrs = append(attrs, text("resonance.builder", r.Builder))
+	}
+	// History stores phase durations, not phase boundaries. Reconstruct
+	// contiguous spans at the build start, omitting unobserved phases.
+	start := r.Started
+	var result []*trace.Span
+	for i, d := range []time.Duration{r.Queue, r.Sync, r.Execution, r.Retrieval} {
+		if d <= 0 {
+			continue
+		}
+		end := start.Add(d)
+		id := sha256.Sum256(append(key[:], byte(i)))
+		result = append(result, &trace.Span{
+			TraceId: key[:16], SpanId: id[:8], Name: []string{"queue", "sync", "execute", "retrieve"}[i],
+			StartTimeUnixNano: uint64(start.UnixNano()), EndTimeUnixNano: uint64(end.UnixNano()), Attributes: attrs,
+		})
+		start = end
+	}
+	return result
+}
+
+var ErrCredential = errors.New("cannot read Nova service token; check the ingest.caelurium.dev / nova entry in Keychain or Secret Service")
+
+func credential(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", "ingest.caelurium.dev", "-a", "nova", "-w").Output()
+	case "linux":
+		return exec.CommandContext(ctx, "/usr/bin/secret-tool", "lookup", "service", "ingest.caelurium.dev", "account", "nova").Output()
+	default:
+		return nil, ErrCredential
+	}
+}
+
+func Send(ctx context.Context, runs []build.Run, project string, builders bool) (int, error) {
+	httpClient := &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return send(ctx, httpClient, runs, project, builders, credential)
+}
+
+func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, lookup func(context.Context) ([]byte, error)) (int, error) {
+	scope := &trace.ScopeSpans{}
+	for _, r := range runs {
+		scope.Spans = append(scope.Spans, spans(r, project, builders)...)
+	}
+	if len(scope.Spans) == 0 {
+		return 0, nil
+	}
+	// TracesData has the OTLP ExportTraceServiceRequest wire layout, without a gRPC dependency.
+	payload, err := proto.Marshal(&trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{
+		Resource:   &resource.Resource{Attributes: []*common.KeyValue{text("service.name", "nova"), number("resonance.version", 1)}},
+		ScopeSpans: []*trace.ScopeSpans{scope},
+	}}})
+	if err != nil || len(payload) > 128*1024 {
+		return 0, fmt.Errorf("cannot encode Resonance batch; reduce --limit")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return 0, err
+	}
+	raw, err := lookup(ctx)
+	token := strings.TrimSuffix(string(raw), "\n")
+	client, secret, ok := strings.Cut(token, ":")
+	if err != nil || !ok || client == "" || secret == "" || strings.ContainsAny(token, " \t\r\n") {
+		return 0, ErrCredential
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	req.Header.Set("CF-Access-Client-Id", client)
+	req.Header.Set("CF-Access-Client-Secret", secret)
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("request to Resonance failed; check connectivity")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-protobuf" {
+		return 0, fmt.Errorf("export to Resonance returned HTTP %d", resp.StatusCode)
+	}
+	return len(scope.Spans), nil
+}
