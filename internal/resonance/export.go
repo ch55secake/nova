@@ -138,7 +138,7 @@ func send(ctx context.Context, c *http.Client, runs []build.Run, project string,
 		return 0, fmt.Errorf("request to Resonance failed; check connectivity")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-protobuf" {
 		return 0, fmt.Errorf("export to Resonance returned HTTP %d", resp.StatusCode)
 	}
 	return len(scope.Spans), nil

@@ -34,7 +34,7 @@ func TestHistoryReplay(t *testing.T) {
 			t.Fatal("replay changed span IDs")
 		}
 		first = body
-		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/x-protobuf"}}, Body: http.NoBody}, nil
 	})}
 	for range 2 {
 		n, err := send(t.Context(), c, []build.Run{r}, "demo", false, "id", "private-secret")
