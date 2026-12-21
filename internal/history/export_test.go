@@ -30,13 +30,18 @@ func TestExportQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := save()
+	t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
 	if !store.QueueProjectExport("repo", "demo", id) || store.QueueProjectExport("other", "other", save()) {
 		t.Fatal("unexpected project selection")
 	}
 	offline := errors.New("offline")
+	t.Setenv("OPENCODE_SESSION_ID", "")
 	_, err = store.ExportBatch("repo", func(rows []build.Run, c ExportConfig) error {
 		if c.Alias != "demo" || c.Builders || len(rows) != 1 || rows[0].ID != id || rows[0].Status != "failed" {
 			t.Fatal("wrong batch")
+		}
+		if rows[0].ExportTask != "52194f2328850a79a9bb0e61f0af43e9" {
+			t.Fatal("queued task does not match Caelum's OpenCode identity")
 		}
 		// A concurrent build must still be able to save during upload.
 		if !store.QueueProjectExport("repo", "demo", save()) {
@@ -50,6 +55,11 @@ func TestExportQueue(t *testing.T) {
 	n, err := store.ExportBatch("repo", func(rows []build.Run, c ExportConfig) error {
 		if c.Pending != 2 || len(rows) != 2 {
 			t.Fatal("failed upload was not retried")
+		}
+		for _, r := range rows {
+			if (r.ID == id) != (r.ExportTask != "") {
+				t.Fatal("retry attributed a build to the wrong session")
+			}
 		}
 		return nil
 	})

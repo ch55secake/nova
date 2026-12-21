@@ -43,6 +43,7 @@ type Run struct {
 	Profile        bool
 	Spans          []Span
 	Session        string
+	ExportTask     string `json:"-"`
 	CacheHit       *bool
 	Bench          *Benchmark
 	ID             int64

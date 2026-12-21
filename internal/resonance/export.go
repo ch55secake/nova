@@ -25,6 +25,8 @@ import (
 const endpoint = "https://ingest.caelurium.dev/v1/traces"
 
 var aliasPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var revisionPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+var taskPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 func ValidAlias(s string) bool { return aliasPattern.MatchString(s) }
 
@@ -76,13 +78,20 @@ func spans(r build.Run, project string, builders bool) []*trace.Span {
 	case "cancelled", "interrupted":
 		outcome = "cancelled"
 	}
+	task := hex.EncodeToString(key[16:])
+	if taskPattern.MatchString(r.ExportTask) {
+		task = r.ExportTask
+	}
 	attrs := []*common.KeyValue{
 		text("resonance.project", project),
-		text("resonance.task", hex.EncodeToString(key[16:])),
+		text("resonance.task", task),
 		text("resonance.build", hex.EncodeToString(key[:16])),
 		number("resonance.attempt", 1),
 		text("resonance.outcome", outcome),
 		text("resonance.category", category(r.Argv)),
+	}
+	if !r.Dirty && revisionPattern.MatchString(r.Head) {
+		attrs = append(attrs, text("resonance.commit", r.Head))
 	}
 	if builders && ValidAlias(r.Builder) {
 		attrs = append(attrs, text("resonance.builder", r.Builder))

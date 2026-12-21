@@ -74,6 +74,21 @@ func TestHistoryReplay(t *testing.T) {
 	}
 }
 
+func TestHandoff(t *testing.T) {
+	r := build.Run{Started: time.Unix(100, 0), Status: "succeeded", Execution: time.Second,
+		Head: strings.Repeat("a", 40), ExportTask: strings.Repeat("b", 32)}
+	for _, dirty := range []bool{false, true} {
+		r.Dirty = dirty
+		attrs := map[string]string{}
+		for _, a := range spans(r, "demo", false)[0].Attributes {
+			attrs[a.Key] = a.Value.GetStringValue()
+		}
+		if attrs["resonance.task"] != r.ExportTask || (attrs["resonance.commit"] == r.Head) == dirty {
+			t.Fatal("incorrect handoff attributes")
+		}
+	}
+}
+
 func TestSlowCollector(t *testing.T) {
 	c := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
