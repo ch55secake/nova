@@ -13,9 +13,10 @@ import (
 // Routing shares only the decision to route commands. Scan still resolves
 // configuration and workspace identity from the current checkout.
 type Routing struct {
-	Root       string
-	repository string
-	optOut     string
+	Root         string
+	RepositoryID string
+	repository   string
+	optOut       string
 }
 
 func DiscoverRouting(ctx context.Context, cwd string) (Routing, error) {
@@ -31,27 +32,34 @@ func DiscoverRouting(ctx context.Context, cwd string) (Routing, error) {
 	if err != nil {
 		return Routing{}, err
 	}
-	// Include directory identity so a new clone or worktree reusing the same
-	// path does not normally pick up its predecessor's preferences.
-	marker := func(dir, suffix string) (string, error) {
-		path, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			return "", err
-		}
-		var st syscall.Stat_t
-		if err := syscall.Stat(path, &st); err != nil {
-			return "", err
-		}
-		key := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d:%d", path, st.Dev, st.Ino))
-		return filepath.Join(home, ".nova", "routing", fmt.Sprintf("%x.%s", key, suffix)), nil
-	}
-	r := Routing{Root: paths[0]}
-	r.repository, err = marker(paths[1], "enabled")
+	repo, err := directoryID(paths[1])
 	if err != nil {
 		return Routing{}, err
 	}
-	r.optOut, err = marker(paths[2], "disabled")
-	return r, err
+	tree, err := directoryID(paths[2])
+	if err != nil {
+		return Routing{}, err
+	}
+	dir := filepath.Join(home, ".nova", "routing")
+	return Routing{
+		Root: paths[0], RepositoryID: repo,
+		repository: filepath.Join(dir, repo+".enabled"),
+		optOut:     filepath.Join(dir, tree+".disabled"),
+	}, nil
+}
+
+// A new clone reusing a path should not inherit its predecessor's preferences.
+func directoryID(dir string) (string, error) {
+	path, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return "", err
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d:%d", path, st.Dev, st.Ino))
+	return fmt.Sprintf("%x", key), nil
 }
 
 func (r Routing) Set(enable, worktree bool) error {

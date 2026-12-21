@@ -78,6 +78,23 @@ func TestRoutingAcrossWorktrees(t *testing.T) {
 	clone := filepath.Join(home, "clone")
 	git("clone", "-qb", "old", repo, clone)
 	check(clone, "disabled (no opt-in)", "status")
+	export := func(dir, want string, args ...string) {
+		t.Helper()
+		t.Chdir(dir)
+		got, err := run(filepath.Join(home, "config.toml"), append([]string{"history", "export"}, args...)...)
+		if err != nil || !strings.Contains(got, want) {
+			t.Fatalf("%v: %q, %v", args, got, err)
+		}
+	}
+	export(repo, "disabled", "status")
+	export(repo, "demo", "enable", "--as", "demo")
+	export(older, "demo", "status")
+	export(clone, "disabled", "status")
+	if oldProject.RepositoryID == "" || oldProject.RepositoryID != mainProject.RepositoryID {
+		t.Fatal("worktrees do not share export identity")
+	}
+	export(detached, "disabled", "disable")
+	export(repo, "disabled", "status")
 	git("-C", repo, "worktree", "remove", detached)
 	check(sub, "disabled (no opt-in)", "disable")
 	check(repo, "enabled (nova.toml)", "status")

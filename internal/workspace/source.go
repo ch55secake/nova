@@ -68,6 +68,7 @@ type Project struct {
 	Autoscaling  struct{ Enabled *bool }
 	Requirements Requirements
 	Root         string   `toml:"-"`
+	RepositoryID string   `toml:"-"`
 	Source       Manifest `toml:"-"`
 	Branch       string   `toml:"-"`
 	Dirty        bool     `toml:"-"`
@@ -125,6 +126,8 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 		if err != nil {
 			return nil, err
 		}
+		// If identity is unavailable, skip optional exports rather than failing the build.
+		project.RepositoryID, _ = directoryID(repository)
 		// Read the revision and working state together without refreshing
 		// the index on disk or walking the upstream commit history.
 		status, err := git(ctx, root, "--no-optional-locks", "status", "--porcelain=v2", "-z",

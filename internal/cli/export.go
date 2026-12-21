@@ -61,6 +61,7 @@ func exportHistoryCommand() *cobra.Command {
 		},
 	}
 	sinceFlag(cmd, &filter)
+	cmd.AddCommand(exportControls()...)
 	cmd.Flags().StringVar(&filter.Project, "project", "", "exact local project directory name (required)")
 	cmd.Flags().StringVar(&alias, "as", "", "registered Resonance project alias (required)")
 	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "recent history entries to consider (1–32)")
