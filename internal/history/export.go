@@ -1,8 +1,13 @@
 package history
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"regexp"
 
 	"github.com/ch55secake/nova/internal/build"
 )
@@ -75,6 +80,19 @@ func (s *Store) setExport(repo, alias string, builders, inherit bool) error {
 	return tx.Commit()
 }
 
+var openCodeID = regexp.MustCompile(`^ses_[A-Za-z0-9]{1,128}$`)
+
+// Match Caelum's v1 identity before the detached worker loses the caller's
+// environment. Never persist the session ID or infer it from a later flush.
+func exportTask(alias string) string {
+	id := os.Getenv("OPENCODE_SESSION_ID")
+	if !openCodeID.MatchString(id) {
+		return ""
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf(`["caelum", "%s", ["OpenCode", "%s"]]`, alias, id)))
+	return hex.EncodeToString(key[16:])
+}
+
 // QueueProjectExport is best effort: history and command exit status take precedence.
 func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
 	if repo == "" || id <= 0 {
@@ -102,6 +120,11 @@ func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return false
 	}
+	if task := exportTask(c.Alias); task != "" {
+		if _, err = tx.Exec(`INSERT INTO export_tasks VALUES(?,?)`, id, task); err != nil {
+			return false
+		}
+	}
 	if _, err = tx.Exec(`DELETE FROM export_queue WHERE build_id IN
 		(SELECT build_id FROM export_queue WHERE repository=? ORDER BY build_id DESC LIMIT -1 OFFSET 128)`, repo); err != nil {
 		return false
@@ -116,7 +139,9 @@ func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) er
 	if err != nil || c.Pending == 0 || c.Alias == "" {
 		return 0, err
 	}
-	rows, err := s.db.Query(`SELECT `+columns+` FROM builds WHERE id IN
+	rows, err := s.db.Query(`SELECT `+columns+`,
+		coalesce((SELECT task FROM export_tasks WHERE build_id=builds.id),'')
+		FROM builds WHERE id IN
 		(SELECT build_id FROM export_queue WHERE repository=?1 AND `+samePolicy+`
 		ORDER BY build_id LIMIT 32)`, repo, c.Alias, c.Builders, c.Inherited)
 	if err != nil {
@@ -125,7 +150,7 @@ func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) er
 	defer func() { _ = rows.Close() }()
 	var runs []build.Run
 	for rows.Next() {
-		r, err := scan(rows)
+		r, err := scanBuild(rows, true)
 		if err != nil {
 			return 0, err
 		}

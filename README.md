@@ -157,11 +157,13 @@ only finished runs with measured phases, using a five-second timeout.
 It may miss runs that leave that window. Replaying a batch with the same
 alias is safe: Resonance keeps the first copy of each span.
 
-Only the alias, coarse command category, outcome, opaque IDs and timings
+The alias, coarse command category, outcome, opaque IDs, clean Git revision and timings
 go to `https://ingest.caelurium.dev/v1/traces`. Use `--include-builders`
 only if the builder names are registered aliases. Commands, logs, paths
-and session text stay local. Each invocation is a separate task and
-attempt one. History stores durations, so phase timestamps are reconstructed
+and session text stay local. Automatic exports from OpenCode hash the project
+alias and session identity into Caelum's task ID at queue time. Other builds
+use independent tasks. Each invocation remains a distinct build at attempt
+one. History stores durations, so phase timestamps are reconstructed
 consecutively from the build start, excluding unmeasured overhead.
 
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
