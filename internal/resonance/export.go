@@ -6,9 +6,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"regexp"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
@@ -102,15 +106,30 @@ func spans(r build.Run, project string, builders bool) []*trace.Span {
 	return result
 }
 
-func Send(ctx context.Context, runs []build.Run, project string, builders bool, client, secret string) (int, error) {
+var ErrCredential = errors.New("cannot read Nova service token; check the ingest.caelurium.dev / nova entry in Keychain or Secret Service")
+
+func credential(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", "ingest.caelurium.dev", "-a", "nova", "-w").Output()
+	case "linux":
+		return exec.CommandContext(ctx, "/usr/bin/secret-tool", "lookup", "service", "ingest.caelurium.dev", "account", "nova").Output()
+	default:
+		return nil, ErrCredential
+	}
+}
+
+func Send(ctx context.Context, runs []build.Run, project string, builders bool) (int, error) {
 	httpClient := &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return send(ctx, httpClient, runs, project, builders, client, secret)
+	return send(ctx, httpClient, runs, project, builders, credential)
 }
 
-func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, client, secret string) (int, error) {
+func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, lookup func(context.Context) ([]byte, error)) (int, error) {
 	scope := &trace.ScopeSpans{}
 	for _, r := range runs {
 		scope.Spans = append(scope.Spans, spans(r, project, builders)...)
@@ -129,6 +148,12 @@ func send(ctx context.Context, c *http.Client, runs []build.Run, project string,
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return 0, err
+	}
+	raw, err := lookup(ctx)
+	token := strings.TrimSuffix(string(raw), "\n")
+	client, secret, ok := strings.Cut(token, ":")
+	if err != nil || !ok || client == "" || secret == "" || strings.ContainsAny(token, " \t\r\n") {
+		return 0, ErrCredential
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	req.Header.Set("CF-Access-Client-Id", client)

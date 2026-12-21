@@ -18,6 +18,23 @@ type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func syntheticToken(context.Context) ([]byte, error) {
+	return []byte("id:private-secret\n"), nil
+}
+
+func TestCredentialBoundary(t *testing.T) {
+	lookup := func(context.Context) ([]byte, error) {
+		return []byte("id:private-secret\nunexpected"), nil
+	}
+	if n, err := send(t.Context(), nil, nil, "demo", false, lookup); n != 0 || err != nil {
+		t.Fatal("empty export requested credentials")
+	}
+	r := build.Run{Started: time.Unix(100, 0), Status: "succeeded", Execution: time.Second}
+	if _, err := send(t.Context(), nil, []build.Run{r}, "demo", false, lookup); err != ErrCredential {
+		t.Fatal("invalid credential did not fail closed")
+	}
+}
+
 func TestHistoryReplay(t *testing.T) {
 	r := build.Run{ID: 7, Started: time.Unix(100, 0), Status: "failed", Builder: "private-builder", Session: "private-session",
 		Project: "private-name", Argv: []string{"cargo", "test", "private-argument"}, Queue: time.Millisecond, Execution: time.Second}
@@ -37,7 +54,7 @@ func TestHistoryReplay(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/x-protobuf"}}, Body: http.NoBody}, nil
 	})}
 	for range 2 {
-		n, err := send(t.Context(), c, []build.Run{r}, "demo", false, "id", "private-secret")
+		n, err := send(t.Context(), c, []build.Run{r}, "demo", false, syntheticToken)
 		if err != nil || n != 2 {
 			t.Fatalf("sent %d: %v", n, err)
 		}
@@ -65,7 +82,7 @@ func TestSlowCollector(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	r := build.Run{Started: time.Unix(100, 0), Status: "succeeded", Execution: time.Second}
-	_, err := send(ctx, c, []build.Run{r}, "demo", true, "id", "private-secret")
+	_, err := send(ctx, c, []build.Run{r}, "demo", true, syntheticToken)
 	if err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("expected a sanitized error")
 	}

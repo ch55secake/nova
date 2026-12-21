@@ -99,9 +99,17 @@ offline with `nova graph --explain`, then run it with `nova graph`.
 
 ## Optional Resonance export
 
-Run the exporter separately from builds. Supply `NOVA_RESONANCE_CLIENT_ID`
-and `NOVA_RESONANCE_CLIENT_SECRET` only to this process using the Nova
-Cloudflare Access service identity. Select the exact project directory
+Run the exporter separately from builds. Store the Nova Cloudflare Access
+token as one password in the form `client-id:client-secret`. On macOS use
+Keychain Access to create a generic password named `ingest.caelurium.dev`
+with account `nova`. On Linux use Secret Service with `/usr/bin/secret-tool`:
+
+```sh
+secret-tool store --label='Nova Resonance' service ingest.caelurium.dev account nova
+```
+
+Enter the pair at the password prompt. Nova retrieves it for each nonempty
+batch and stops if lookup fails. Select the exact project directory
 name shown in history and its registered public alias:
 
 ```sh

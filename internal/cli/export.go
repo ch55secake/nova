@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/ch55secake/nova/internal/history"
@@ -20,11 +19,6 @@ func exportHistoryCommand() *cobra.Command {
 			if filter.Project == "" || !resonance.ValidAlias(alias) || filter.Limit < 1 || filter.Limit > 32 {
 				return fmt.Errorf("specify --project NAME, --as ALIAS (1–64 lowercase letters, digits, _ or -, starting with a letter or digit) and --limit 1–32")
 			}
-			client := os.Getenv("NOVA_RESONANCE_CLIENT_ID")
-			secret := os.Getenv("NOVA_RESONANCE_CLIENT_SECRET")
-			if client == "" || secret == "" {
-				return fmt.Errorf("set NOVA_RESONANCE_CLIENT_ID and NOVA_RESONANCE_CLIENT_SECRET for this process")
-			}
 			sent := map[int64]bool{}
 			for {
 				runs, err := recentBuilds(filter)
@@ -40,9 +34,9 @@ func exportHistoryCommand() *cobra.Command {
 						pending = append(pending, r)
 					}
 				}
-				n, err := resonance.Send(cmd.Context(), pending, alias, builders, client, secret)
+				n, err := resonance.Send(cmd.Context(), pending, alias, builders)
 				if err != nil {
-					if !watch {
+					if !watch || err == resonance.ErrCredential {
 						return err
 					}
 					cmd.PrintErrf("nova: %v; retrying in 30s\n", err)
