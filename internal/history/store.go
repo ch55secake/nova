@@ -109,6 +109,13 @@ const schema = `
 	);
 	CREATE INDEX IF NOT EXISTS pressure_pool ON pressure(provider, fleet, outcome);
 	CREATE INDEX IF NOT EXISTS pressure_starts ON pressure(provider,start_ns);
+	CREATE TABLE IF NOT EXISTS export_projects (
+		repository TEXT PRIMARY KEY, alias TEXT NOT NULL, builders INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS export_queue (
+		build_id INTEGER PRIMARY KEY, repository TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS export_pending ON export_queue(repository,build_id);
 `
 
 func (s *Store) Close() error { return s.db.Close() }
