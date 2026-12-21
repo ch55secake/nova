@@ -83,6 +83,7 @@ func historyCommand(builder *string) *cobra.Command {
 		},
 	}
 	sinceFlag(list, &filter)
+	list.AddCommand(exportHistoryCommand())
 	list.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
 	list.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "maximum number of builds to show")
 	list.AddCommand(&cobra.Command{

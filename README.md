@@ -97,6 +97,30 @@ Use `nova run --profile -- COMMAND` and `nova history show ID` to inspect
 For builds with explicit dependencies, preview a [task graph](docs/graphs.md)
 offline with `nova graph --explain`, then run it with `nova graph`.
 
+## Optional Resonance export
+
+Run the exporter separately from builds. Supply `NOVA_RESONANCE_CLIENT_ID`
+and `NOVA_RESONANCE_CLIENT_SECRET` only to this process using the Nova
+Cloudflare Access service identity. Select the exact project directory
+name shown in history and its registered public alias:
+
+```sh
+nova history export --project resonance --as resonance --since 24h --watch
+```
+
+Omit `--watch` for a single batch. The exporter checks the newest 20
+matching history entries (`--limit` 1–32) every 30 seconds. It sends
+only finished runs with measured phases, using a five-second timeout.
+It may miss runs that leave that window. Replaying a batch with the same
+alias is safe: Resonance keeps the first copy of each span.
+
+Only the alias, coarse command category, outcome, opaque IDs and timings
+go to `https://ingest.caelurium.dev/v1/traces`. Use `--include-builders`
+only if the builder names are registered aliases. Commands, logs, paths
+and session text stay local. Each invocation is a separate task and
+attempt one. History stores durations, so phase timestamps are reconstructed
+consecutively from the build start, excluding unmeasured overhead.
+
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
 [Architecture](docs/architecture.md) ·
 [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
