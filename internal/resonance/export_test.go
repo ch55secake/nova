@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -110,6 +111,19 @@ func TestSlowCollector(t *testing.T) {
 
 func TestQueueHealth(t *testing.T) {
 	runs := syntheticBatch(32)
+	alias := strings.Repeat("a", 64)
+	for i := range runs {
+		r := &runs[i]
+		r.Builder, r.Head = alias, alias
+		r.Argv = []string{"go", "benchmark"}
+		r.Sync, r.Retrieval = time.Second, time.Second
+		r.Status, r.FailedPhase = "interrupted", build.Retrieving
+		r.Total, r.ExportProvision = math.MaxInt64, math.MaxInt64
+		r.Upload = build.Transfer{Files: math.MaxInt64, Bytes: math.MaxInt64}
+		r.Download = r.Upload
+		r.TrackWorkspace, r.CacheHit = true, new(false)
+		r.Shared = &build.SharedResult{Lookup: math.MaxInt64, Publish: math.MaxInt64, Read: math.MaxInt64, Written: math.MaxInt64}
+	}
 	start := time.Now().UnixMilli()
 	h := queueHealth{start, 3, 96}
 	requests := 0
@@ -120,6 +134,10 @@ func TestQueueHealth(t *testing.T) {
 			t.Fatalf("bad header: %q", values)
 		}
 		body, err := io.ReadAll(req.Body)
+		if len(body) > 128*1024 {
+			t.Fatal("maximum queued batch exceeds receiver limit")
+		}
+		t.Logf("maximum batch: %d bytes", len(body))
 		var fields map[string]int64
 		if err != nil || json.Unmarshal([]byte(values[0]), &fields) != nil || len(fields) != 8 {
 			t.Fatalf("bad report: %q", values)
@@ -134,8 +152,69 @@ func TestQueueHealth(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/x-protobuf"}}, Body: http.NoBody}, nil
 	})}
-	if _, err := send(t.Context(), c, runs, "demo", false, syntheticToken, &h); err != nil || requests != 1 {
-		t.Fatalf("requests: %d, %v", requests, err)
+	if n, err := send(t.Context(), c, runs, alias, true, syntheticToken, &h); err != nil || requests != 1 || n != 128 {
+		t.Fatalf("requests: %d, spans: %d, %v", requests, n, err)
+	}
+}
+
+func TestBuildTelemetry(t *testing.T) {
+	r := build.Run{ID: 7, Started: time.Unix(100, 0), Status: "interrupted", FailedPhase: build.Running,
+		Sync: time.Millisecond, Execution: time.Second, Total: 1234567, ExportProvision: time.Nanosecond,
+		Upload: build.Transfer{Files: 2, Bytes: 3}, Download: build.Transfer{Files: 4, Bytes: 5},
+		TrackWorkspace: true, ColdWorkspace: true, CacheHit: new(false),
+		Shared:  &build.SharedResult{Lookup: 6789, Publish: 7890, Read: 8, Written: 9, Status: "private"},
+		Builder: "private", Root: "/private", Session: "private", Argv: []string{"private"},
+		Artifacts: []build.Artifact{{Path: "private"}}, Hint: build.WorkspaceHint{Tools: "private", Generation: "private"}}
+	export := func(h *queueHealth, version int64) []*trace.Span {
+		t.Helper()
+		var data trace.TracesData
+		c := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+			body, err := io.ReadAll(req.Body)
+			if err != nil || bytes.Contains(body, []byte("private")) || proto.Unmarshal(body, &data) != nil {
+				t.Fatal("invalid or private data")
+			}
+			if req.Header.Get("X-Resonance-Health") != "" {
+				t.Fatal("reported missing health window")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/x-protobuf"}}, Body: http.NoBody}, nil
+		})}
+		if n, err := send(t.Context(), c, []build.Run{r}, "demo", false, syntheticToken, h); err != nil || n != 2 {
+			t.Fatalf("sent %d: %v", n, err)
+		}
+		res := data.ResourceSpans[0]
+		if !proto.Equal(res.Resource.Attributes[1], number("resonance.version", version)) {
+			t.Fatal("incorrect resource version")
+		}
+		return res.ScopeSpans[0].Spans
+	}
+	v1, v3 := export(nil, 1), export(&queueHealth{}, 3)
+	if len(v1[0].Attributes) != 6 || !proto.Equal(v1[1], v3[1]) {
+		t.Fatal("unexpected manual or repeated attributes")
+	}
+	want := proto.CloneOf(v1[0])
+	want.Attributes = append(want.Attributes,
+		number("resonance.upload_bytes", 3), number("resonance.upload_files", 2),
+		number("resonance.download_bytes", 5), number("resonance.download_files", 4),
+		number("resonance.total_us", 1234), number("resonance.provision_us", 0),
+		number("resonance.cache_lookup_us", 6), number("resonance.cache_publish_us", 7),
+		number("resonance.cache_read_bytes", 8), number("resonance.cache_write_bytes", 9),
+		text("resonance.cache", "miss"), text("resonance.workspace", "cold"),
+		text("resonance.termination", "interrupted"), text("resonance.failed_phase", "execute"))
+	if !proto.Equal(want, v3[0]) {
+		t.Fatalf("first phase mismatch: %v", v3[0])
+	}
+}
+
+func TestMissingMeasurements(t *testing.T) {
+	r := build.Run{Status: "succeeded", FailedPhase: "private", Total: -1, ColdWorkspace: true,
+		Upload: build.Transfer{Bytes: -1}, Shared: &build.SharedResult{Status: "bypass", Read: -1}}
+	if got := buildAttributes(r, nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+	r.Status = "cancelled"
+	r.Shared.Status = "private"
+	if got := buildAttributes(r, nil); len(got) != 1 || !proto.Equal(got[0], text("resonance.termination", "cancelled")) {
+		t.Fatal(got)
 	}
 }
 
@@ -171,6 +250,14 @@ func BenchmarkQueueHealth(b *testing.B) {
 		offline bool
 	}{{"single", 1, false}, {"full", 32, false}, {"full-offline", 32, true}} {
 		runs := syntheticBatch(scenario.n)
+		for i := range runs {
+			r := &runs[i]
+			r.Total, r.ExportProvision = 2*time.Second, time.Millisecond
+			r.Upload = build.Transfer{Files: 2, Bytes: 1024}
+			r.Download = r.Upload
+			r.TrackWorkspace, r.CacheHit = true, new(true)
+			r.Shared = &build.SharedResult{Lookup: time.Millisecond, Read: 1024}
+		}
 		c := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 			if scenario.offline {
 				return nil, offline

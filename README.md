@@ -132,8 +132,10 @@ nova history export status
 
 Use the registered alias for your project. This setting is local to your
 machine and covers linked worktrees, not separate clones. Neither `nova.toml`
-nor automatic routing enables telemetry. After saving a finished build,
-Nova starts a short-lived background uploader. No watcher needs to stay open.
+nor automatic routing enables telemetry. Nova queues a finished build in
+the same transaction that saves its history. Queue failures roll back
+independently so history can still be saved. After commit, Nova starts
+a short-lived background uploader. No watcher needs to stay open.
 Builds do not wait for Keychain or network I/O. Refresh Resonance to see
 new activity.
 
@@ -144,6 +146,23 @@ uploads, or use `nova history export flush` to retry and see errors now.
 entries; an in-flight request may finish. Changing the alias or builder
 preference also discards queued entries. Run `nova history export inherit`
 to remove an override or exclusion and use the global default again.
+
+The opted-in background uploader uses trace contract v3. It adds optional
+`resonance.*` attributes to **only the first measured phase** of each build:
+
+| Keys (without prefix) | History evidence |
+| --- | --- |
+| `upload_bytes`, `upload_files`, `download_bytes`, `download_files` | rsync literal bytes and transferred files, excluding Git objects and protocol traffic |
+| `total_us`, `provision_us` | Build elapsed time and overflow provisioning time from pressure history; these can overlap phases |
+| `cache_lookup_us`, `cache_publish_us`, `cache_read_bytes`, `cache_write_bytes` | Shared artifact cache lookup and publication durations and bytes read and written |
+| `cache` | Recorded artifact cache hit flag, falling back to explicit shared `hit` or `miss`; bypass alone is unknown |
+| `workspace` | `cold` or `warm` from affinity history with a recorded tool set and workspace generation |
+| `termination`, `failed_phase` | `interrupted`, `cancelled` or `failed`; preparing, queued, syncing, running and retrieving map to `prepare`, `queue`, `sync`, `execute` and `retrieve` |
+
+Unknowns and nonpositive raw measurements are omitted: history cannot
+distinguish missing counters from zero. Positive durations truncate to
+whole microseconds. Manual exports, `--watch` and `flush` use v1 with the
+same span IDs, so replay does not enrich already accepted spans.
 
 Only the opted-in background uploader adds `X-Resonance-Health` to an
 existing trace request. Manual exports, `--watch` and `flush` send no

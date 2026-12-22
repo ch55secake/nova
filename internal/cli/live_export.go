@@ -147,7 +147,7 @@ func flushExports(ctx context.Context, store *history.Store, repo string, backgr
 	defer cancel()
 	for {
 		n, err := store.ExportBatch(repo, func(runs []build.Run, c history.ExportConfig, w history.ExportWindow) error {
-			if background && w.SinceMS != 0 {
+			if background {
 				return resonance.SendQueued(ctx, runs, c.Alias, c.Builders, c.Pending, w.SinceMS, w.Failures)
 			}
 			_, err := resonance.Send(ctx, runs, c.Alias, c.Builders)
