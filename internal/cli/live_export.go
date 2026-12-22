@@ -106,7 +106,9 @@ func exportControls() []*cobra.Command {
 				return err
 			}
 			defer func() { _ = store.Close() }()
-			return flushExports(cmd.Context(), store, args[0], true)
+			return drainExports(cmd.Context(), args[0], func() error {
+				return flushExports(cmd.Context(), store, args[0], true)
+			})
 		}},
 	}
 }
@@ -114,6 +116,12 @@ func exportControls() []*cobra.Command {
 // A CLI process exits immediately after a build. A goroutine would be lost;
 // detach a short-lived worker with no inherited terminal or output streams.
 func startExport(repo string) {
+	if len(repo) != 64 || !resonance.ValidAlias(repo) {
+		return
+	}
+	if wakeExport(repo) {
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 cd "$RUNNER_TEMP"
-version=1.0.13
+version=1.0.15
 archive="conflux_${version}_linux_amd64.tar.gz"
 curl -fsSL --retry 3 -o "$archive" "https://github.com/ch55secake/conflux/releases/download/v$version/$archive"
-echo "50e7bc6cb0a7e56fbda2f2e0394ccdb874e3d1da08424b51cae72e359d8d6e8d  $archive" | sha256sum -c -
+echo "40b6f2ac7965c09e69c37a9b9571f631850f3d0968153397e38a97c31a9876c1  $archive" | sha256sum -c -
 mkdir -p conflux-bin
 tar -xzf "$archive" -C conflux-bin conflux
 conflux-bin/conflux --version
