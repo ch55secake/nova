@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -113,15 +113,26 @@ func exportControls() []*cobra.Command {
 	}
 }
 
+func finishHistory(store *history.Store, run *build.Run) error {
+	repo := run.RepositoryID
+	queued, err := store.SaveAndQueue(run, exportAlias(repo, run.RepositoryName))
+	if err != nil || !queued || len(repo) != 64 || !resonance.ValidAlias(repo) || wakeExport(repo) {
+		_ = store.Close()
+		return err
+	}
+
+	// The queue is committed. Overlap SQLite's final checkpoint with
+	// launching the detached worker, and finish both before returning.
+	var closing sync.WaitGroup
+	closing.Go(func() { _ = store.Close() })
+	startExport(repo)
+	closing.Wait()
+	return nil
+}
+
 // A CLI process exits immediately after a build. A goroutine would be lost;
 // detach a short-lived worker with no inherited terminal or output streams.
 func startExport(repo string) {
-	if len(repo) != 64 || !resonance.ValidAlias(repo) {
-		return
-	}
-	if wakeExport(repo) {
-		return
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -130,11 +141,18 @@ func startExport(repo string) {
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(exe, "history", "export", "drain", repo)
-	cmd.Dir = "/"
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer func() { _ = null.Close() }()
+	p, err := os.StartProcess(exe, []string{exe, "history", "export", "drain", repo}, &os.ProcAttr{
+		Dir:   "/",
+		Files: []*os.File{null, null, null},
+		Sys:   &syscall.SysProcAttr{Setsid: true},
+	})
+	if err == nil {
+		_ = p.Release()
 	}
 }
 
