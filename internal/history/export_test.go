@@ -2,11 +2,108 @@ package history
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
 )
+
+func TestExportEvidence(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.SetExport("repo", "demo", false); err != nil {
+		t.Fatal(err)
+	}
+	r := build.Run{Started: time.Now(), Status: "succeeded", Execution: time.Second,
+		CacheHit: new(false), Shared: &build.SharedResult{Status: "miss", Lookup: time.Millisecond},
+		Hint: build.WorkspaceHint{Tools: "private-tools", Generation: "private-generation"}}
+	if err := s.Save(&r); err != nil || !s.QueueProjectExport("repo", "demo", r.ID) {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO pressure(build_id,provider,fleet,queued_ns,provision_ns)
+		VALUES(?,'private','private',1,123456)`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	bad := build.Run{Started: time.Now(), Status: "failed", Execution: time.Second}
+	if err := s.Save(&bad); err != nil || !s.QueueProjectExport("repo", "demo", bad.ID) {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO shared_results VALUES(?, '{"read_bytes":42,"lookup_ns":"bad"}')`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.ExportBatch("repo", func(rows []build.Run, _ ExportConfig, _ ExportWindow) error {
+		for _, v := range rows {
+			if v.ID == r.ID {
+				if v.CacheHit == nil || *v.CacheHit || !v.TrackWorkspace || v.ColdWorkspace ||
+					v.ExportProvision != 123456 || v.Shared == nil || *v.Shared != *r.Shared {
+					t.Fatal("missing recorded evidence")
+				}
+			} else if v.Shared != nil || v.CacheHit != nil || v.TrackWorkspace || v.ExportProvision != 0 {
+				t.Fatal("invalid or absent evidence exported")
+			}
+		}
+		return nil
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("delivery: %d %v", n, err)
+	}
+}
+
+// Measure the foreground history path only, without starting a real uploader.
+func BenchmarkForegroundHistory(b *testing.B) {
+	b.Setenv("OPENCODE_SESSION_ID", "ses_example123")
+	for _, mode := range []string{"off", "on", "full-offline"} {
+		b.Run(mode, func(b *testing.B) {
+			b.Setenv("HOME", b.TempDir())
+			s, err := Open()
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			if mode != "off" {
+				if err := s.SetExport("repo", "demo", false); err != nil {
+					b.Fatal(err)
+				}
+			}
+			save := func() {
+				r := build.Run{Started: time.Now(), Status: "succeeded", Execution: time.Second,
+					Argv: []string{"go", "test"}, Total: 2 * time.Second, CacheHit: new(false)}
+				if err := s.Save(&r); err != nil || s.QueueProjectExport("repo", "demo", r.ID) != (mode != "off") {
+					b.Fatalf("save and queue: %v", err)
+				}
+			}
+			if mode == "full-offline" {
+				for range 128 {
+					save()
+				}
+			}
+			var samples []time.Duration
+			for b.Loop() {
+				start := time.Now()
+				save()
+				samples = append(samples, time.Since(start))
+				if mode == "on" && len(samples)%32 == 0 {
+					b.StopTimer()
+					if _, err := s.ExportBatch("repo", func([]build.Run, ExportConfig, ExportWindow) error { return nil }); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
+				}
+			}
+			slices.Sort(samples)
+			b.ReportMetric(float64(samples[(95*len(samples)-1)/100].Nanoseconds())/1000, "p95-us")
+			c, err := s.ExportConfig("repo")
+			if err != nil || mode == "full-offline" && c.Pending != 128 {
+				b.Fatalf("pending: %d %v", c.Pending, err)
+			}
+		})
+	}
+}
 
 func TestExportQueue(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

@@ -75,6 +75,8 @@ type Run struct {
 	Download    Transfer
 	Artifacts   []Artifact
 
+	ExportProvision time.Duration `json:"-"`
+
 	OnPhase func(*Run) error
 	phaseAt time.Time
 }

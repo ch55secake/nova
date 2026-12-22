@@ -117,6 +117,61 @@ func spans(r build.Run, project string, builders bool) []*trace.Span {
 	return result
 }
 
+// Build measurements belong to the first observed phase only. History uses
+// zero for unrecorded counters, so check durations before truncating to µs.
+func buildAttributes(r build.Run, attrs []*common.KeyValue) []*common.KeyValue {
+	counter := func(key string, n int64) {
+		if n > 0 {
+			attrs = append(attrs, number("resonance."+key, n))
+		}
+	}
+	duration := func(key string, d time.Duration) {
+		if d > 0 {
+			attrs = append(attrs, number("resonance."+key, d.Microseconds()))
+		}
+	}
+	counter("upload_bytes", r.Upload.Bytes)
+	counter("upload_files", r.Upload.Files)
+	counter("download_bytes", r.Download.Bytes)
+	counter("download_files", r.Download.Files)
+	duration("total_us", r.Total)
+	duration("provision_us", r.ExportProvision)
+	if s := r.Shared; s != nil {
+		duration("cache_lookup_us", s.Lookup)
+		duration("cache_publish_us", s.Publish)
+		counter("cache_read_bytes", s.Read)
+		counter("cache_write_bytes", s.Written)
+	}
+	if r.CacheHit != nil {
+		cache := "miss"
+		if *r.CacheHit {
+			cache = "hit"
+		}
+		attrs = append(attrs, text("resonance.cache", cache))
+	} else if s := r.Shared; s != nil && (s.Status == "hit" || s.Status == "miss") {
+		attrs = append(attrs, text("resonance.cache", s.Status))
+	}
+	if r.TrackWorkspace {
+		workspace := "warm"
+		if r.ColdWorkspace {
+			workspace = "cold"
+		}
+		attrs = append(attrs, text("resonance.workspace", workspace))
+	}
+	switch r.Status {
+	case "failed", "interrupted", "cancelled":
+		attrs = append(attrs, text("resonance.termination", r.Status))
+		phase := map[string]string{
+			build.Preparing: "prepare", build.Queued: "queue", build.Syncing: "sync",
+			build.Running: "execute", build.Retrieving: "retrieve",
+		}[r.FailedPhase]
+		if phase != "" {
+			attrs = append(attrs, text("resonance.failed_phase", phase))
+		}
+	}
+	return attrs
+}
+
 var ErrCredential = errors.New("cannot read Nova service token; check the ingest.caelurium.dev / nova entry in Keychain or Secret Service")
 
 func credential(ctx context.Context) ([]byte, error) {
@@ -157,7 +212,7 @@ func SendQueued(ctx context.Context, runs []build.Run, project string, builders 
 func (h queueHealth) attach(req *http.Request, samples []int64, size int) {
 	const safe = 1<<53 - 1
 	now := time.Now().UnixMilli()
-	if h.sinceMS < 0 || h.sinceMS > now || now > safe || h.failures < 0 || h.failures > safe ||
+	if h.sinceMS <= 0 || h.sinceMS > now || now > safe || h.failures < 0 || h.failures > safe ||
 		h.depth < 0 || h.depth > 128 || len(samples) == 0 || len(samples) > 256 {
 		return
 	}
@@ -181,8 +236,10 @@ func (h queueHealth) attach(req *http.Request, samples []int64, size int) {
 
 func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, lookup func(context.Context) ([]byte, error), health *queueHealth) (int, error) {
 	scope := &trace.ScopeSpans{}
+	version := int64(1)
 	var samples []int64
 	if health != nil {
+		version = 3
 		samples = make([]int64, 0, min(len(runs), 256))
 	}
 	for _, r := range runs {
@@ -190,7 +247,11 @@ func send(ctx context.Context, c *http.Client, runs []build.Run, project string,
 		if health != nil {
 			start = time.Now()
 		}
-		scope.Spans = append(scope.Spans, spans(r, project, builders)...)
+		phases := spans(r, project, builders)
+		if health != nil && len(phases) > 0 {
+			phases[0].Attributes = buildAttributes(r, phases[0].Attributes)
+		}
+		scope.Spans = append(scope.Spans, phases...)
 		if health != nil && len(samples) < 256 {
 			samples = append(samples, time.Since(start).Microseconds())
 		}
@@ -200,10 +261,10 @@ func send(ctx context.Context, c *http.Client, runs []build.Run, project string,
 	}
 	// TracesData has the OTLP ExportTraceServiceRequest wire layout, without a gRPC dependency.
 	payload, err := proto.Marshal(&trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{
-		Resource:   &resource.Resource{Attributes: []*common.KeyValue{text("service.name", "nova"), number("resonance.version", 1)}},
+		Resource:   &resource.Resource{Attributes: []*common.KeyValue{text("service.name", "nova"), number("resonance.version", version)}},
 		ScopeSpans: []*trace.ScopeSpans{scope},
 	}}})
-	if err != nil || len(payload) > 128*1024 {
+	if err != nil || len(payload) > 128*1024 || len(scope.Spans) > 512 {
 		return 0, fmt.Errorf("cannot encode Resonance batch; reduce --limit")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))

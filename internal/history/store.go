@@ -374,11 +374,20 @@ func scanBuild(row interface{ Scan(...any) error }, exporting bool) (build.Run, 
 		&r.Branch, &r.Head, &r.Dirty, &argv, &r.Status, &r.FailedPhase, &r.ExitCode,
 		&r.Queue, &r.Sync, &r.Execution, &r.Retrieval, &r.Total,
 		&r.Upload.Files, &r.Upload.Bytes, &r.Download.Files, &r.Download.Bytes, &artifacts}
+	var cold *bool
+	var shared []byte
 	if exporting {
-		fields = append(fields, &r.ExportTask)
+		fields = append(fields, &r.ExportTask, &r.CacheHit, &cold, &r.ExportProvision, &shared)
 	}
 	if err := row.Scan(fields...); err != nil {
 		return r, err
+	}
+	if cold != nil {
+		r.TrackWorkspace, r.ColdWorkspace = true, *cold
+	}
+	// Optional history must not block delivery or expose partially decoded data.
+	if len(shared) > 0 && json.Unmarshal(shared, &r.Shared) != nil {
+		r.Shared = nil
 	}
 	r.Started = time.Unix(0, started)
 	if err := json.Unmarshal(argv, &r.Argv); err != nil {

@@ -149,7 +149,13 @@ func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig, Ex
 		return 0, err
 	}
 	rows, err := s.db.Query(`SELECT `+columns+`,
-		coalesce((SELECT task FROM export_tasks WHERE build_id=builds.id),'')
+		coalesce((SELECT task FROM export_tasks WHERE build_id=builds.id),''),
+		(SELECT cache_hit FROM build_sessions WHERE build_id=builds.id AND cache_hit IN (0,1)),
+		(SELECT cold FROM build_affinity WHERE build_id=builds.id AND cold IN (0,1)
+			AND tools<>'' AND generation<>''),
+		coalesce((SELECT provision_ns FROM pressure WHERE build_id=builds.id
+			AND typeof(provision_ns)='integer'),0),
+		(SELECT result FROM shared_results WHERE build_id=builds.id AND length(result)<=1024)
 		FROM builds WHERE id IN
 		(SELECT build_id FROM export_queue WHERE repository=?1 AND `+samePolicy+`
 		ORDER BY build_id LIMIT 32)`, repo, c.Alias, c.Builders, c.Inherited)
