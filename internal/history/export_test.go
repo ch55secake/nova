@@ -36,7 +36,12 @@ func TestExportQueue(t *testing.T) {
 	}
 	offline := errors.New("offline")
 	t.Setenv("OPENCODE_SESSION_ID", "")
-	_, err = store.ExportBatch("repo", func(rows []build.Run, c ExportConfig) error {
+	var start int64
+	_, err = store.ExportBatch("repo", func(rows []build.Run, c ExportConfig, w ExportWindow) error {
+		start = w.SinceMS
+		if start <= 0 || w.Failures != 0 {
+			t.Fatalf("initial window: %+v", w)
+		}
 		if c.Alias != "demo" || c.Builders || len(rows) != 1 || rows[0].ID != id || rows[0].Status != "failed" {
 			t.Fatal("wrong batch")
 		}
@@ -52,7 +57,10 @@ func TestExportQueue(t *testing.T) {
 	if !errors.Is(err, offline) {
 		t.Fatal(err)
 	}
-	n, err := store.ExportBatch("repo", func(rows []build.Run, c ExportConfig) error {
+	n, err := store.ExportBatch("repo", func(rows []build.Run, c ExportConfig, w ExportWindow) error {
+		if w.SinceMS != start || w.Failures != 1 {
+			t.Fatalf("retry window: %+v", w)
+		}
 		if c.Pending != 2 || len(rows) != 2 {
 			t.Fatal("failed upload was not retried")
 		}
@@ -74,6 +82,17 @@ func TestExportQueue(t *testing.T) {
 	if c, err := store.ExportConfig("repo"); err != nil || c.Pending != 128 {
 		t.Fatalf("queue bound: %+v %v", c, err)
 	}
+	for i := range int64(2) {
+		_, err := store.ExportBatch("repo", func(rows []build.Run, c ExportConfig, w ExportWindow) error {
+			if len(rows) != 32 || c.Pending != 128 || w.Failures != i {
+				t.Fatalf("full queue: %d %+v %+v", len(rows), c, w)
+			}
+			return offline
+		})
+		if !errors.Is(err, offline) {
+			t.Fatal(err)
+		}
+	}
 	if err := store.SetExport("repo", "new", true); err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +102,48 @@ func TestExportQueue(t *testing.T) {
 	if !store.QueueProjectExport("repo", "demo", save()) {
 		t.Fatal("queue failed")
 	}
+	_, err = store.ExportBatch("repo", func(_ []build.Run, _ ExportConfig, w ExportWindow) error {
+		if w.Failures != 0 {
+			t.Fatal("failures crossed policy change")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SetExport("repo", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if store.QueueProjectExport("repo", "demo", save()) {
 		t.Fatal("disabled queue still accepting data")
+	}
+}
+
+func TestUnavailableExportWindow(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.SetExport("repo", "demo", false); err != nil {
+		t.Fatal(err)
+	}
+	r := build.Run{Status: "succeeded", Started: time.Unix(100, 0), Execution: time.Second}
+	if err := store.Save(&r); err != nil || !store.QueueProjectExport("repo", "demo", r.ID) {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, err := store.db.Exec(`DROP TABLE export_failures`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := store.ExportBatch("repo", func(_ []build.Run, _ ExportConfig, w ExportWindow) error {
+		if w.SinceMS != 0 {
+			t.Fatal("reported unavailable counters")
+		}
+		return nil
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("delivery: %d %v", n, err)
 	}
 }
 
@@ -118,7 +174,7 @@ func TestGlobalExport(t *testing.T) {
 	if queue("private") || !queue("custom") || !queue("new") {
 		t.Fatal("unexpected global selection")
 	}
-	n, err := store.ExportBatch("new", func(rows []build.Run, c ExportConfig) error {
+	n, err := store.ExportBatch("new", func(rows []build.Run, c ExportConfig, _ ExportWindow) error {
 		if c.Alias != "primary" || !c.Inherited || c.Builders {
 			t.Fatalf("unexpected policy: %+v", c)
 		}

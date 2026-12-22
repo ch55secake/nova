@@ -116,6 +116,9 @@ const schema = `
 		build_id INTEGER PRIMARY KEY, repository TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS export_pending ON export_queue(repository,build_id);
+	CREATE TABLE IF NOT EXISTS export_failures (
+		repository TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, attempts INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS export_tasks (
 		build_id INTEGER PRIMARY KEY, task TEXT NOT NULL
 	);
