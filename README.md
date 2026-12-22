@@ -134,10 +134,12 @@ Use the registered alias for your project. This setting is local to your
 machine and covers linked worktrees, not separate clones. Neither `nova.toml`
 nor automatic routing enables telemetry. Nova queues a finished build in
 the same transaction that saves its history. Queue failures roll back
-independently so history can still be saved. After commit, Nova starts
-a short-lived background uploader. No watcher needs to stay open.
-Builds do not wait for Keychain or network I/O. Refresh Resonance to see
-new activity.
+independently so history can still be saved. After commit, Nova immediately
+wakes an idle uploader for that repository or starts a detached one.
+The uploader waits up to two seconds between builds and accepts wake-ups
+for up to 45 seconds. It waits on a local pipe without polling or holding
+the delivery lock. Only a new build triggers another automatic attempt
+after failure. Builds do not wait for Keychain or network I/O.
 
 `nova history export status` shows the pending count. The newest 128
 queued entries per repository are retained. The next build retries failed
