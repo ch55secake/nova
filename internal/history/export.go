@@ -32,7 +32,7 @@ const exportPolicy = `SELECT
 	FROM export_projects WHERE repository IN (?1,'*')
 	ORDER BY repository=?1 DESC LIMIT 1`
 
-// Recheck the policy in the statement that queues or selects the batch.
+// Recheck the policy in the statement that selects the batch.
 const samePolicy = `EXISTS (SELECT 1 FROM (` + exportPolicy + `)
 	WHERE alias=?2 AND builders=?3 AND inherited=?4)`
 
@@ -96,34 +96,76 @@ func exportTask(alias string) string {
 	return hex.EncodeToString(key[16:])
 }
 
-// QueueProjectExport is best effort: history and command exit status take precedence.
+// SaveAndQueue commits the final history and optional queue entry together.
+// Never start the detached uploader until both are visible to other readers.
+func (s *Store) SaveAndQueue(r *build.Run, name string) (bool, error) {
+	var queued, attempted bool
+	err := s.save(r, func(tx *sql.Tx, id int64) error {
+		alias, ok := exportAlias(tx, r.RepositoryID, name)
+		if !ok {
+			return nil
+		}
+		attempted = true
+		if _, err := tx.Exec("SAVEPOINT enqueue"); err != nil {
+			return nil
+		}
+		queued = enqueue(tx, r.RepositoryID, alias, name, id)
+		if !queued {
+			_, err := tx.Exec("ROLLBACK TO enqueue")
+			return err
+		}
+		// COMMIT releases the savepoint.
+		return nil
+	})
+	if err != nil && attempted {
+		// A SQLite error can abort the entire transaction, not just the
+		// savepoint. Give history an independent chance without telemetry.
+		return false, s.Save(r)
+	}
+	return queued, err
+}
+
 func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
-	if repo == "" || id <= 0 {
-		return false
-	}
-	c, err := s.ExportConfig(repo)
-	if err != nil || (!c.Inherited && c.Alias == "") || (c.Inherited && name == "") {
-		return false
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false
 	}
 	defer func() { _ = tx.Rollback() }()
-	if c.Inherited && c.Alias == "" {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO export_names VALUES(?,?)`, repo, name); err != nil {
+	alias, ok := exportAlias(tx, repo, name)
+	return ok && enqueue(tx, repo, alias, name, id) && tx.Commit() == nil
+}
+
+// Resolve policy in the same transaction as the insert. A concurrent policy
+// change cannot slip between them. No pending count is needed here.
+func exportAlias(tx *sql.Tx, repo, name string) (string, bool) {
+	var c ExportConfig
+	if repo == "" || tx.QueryRow(exportPolicy, repo).Scan(&c.Alias, &c.Builders, &c.Inherited) != nil {
+		return "", false
+	}
+	if c.Inherited {
+		return c.Alias, name != ""
+	}
+	return c.Alias, c.Alias != ""
+}
+
+func enqueue(tx *sql.Tx, repo, alias, name string, id int64) bool {
+	if id <= 0 {
+		return false
+	}
+	if alias == "" {
+		if _, err := tx.Exec(`INSERT INTO export_names VALUES(?,?)`, repo, name); err != nil {
 			return false
 		}
-		c.Alias = name
+		alias = name
 	}
-	res, err := tx.Exec(`INSERT OR IGNORE INTO export_queue SELECT ?5,?1 WHERE `+samePolicy, repo, c.Alias, c.Builders, c.Inherited, id)
+	res, err := tx.Exec(`INSERT OR IGNORE INTO export_queue VALUES(?,?)`, id, repo)
 	if err != nil {
 		return false
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return false
 	}
-	if task := exportTask(c.Alias); task != "" {
+	if task := exportTask(alias); task != "" {
 		if _, err = tx.Exec(`INSERT INTO export_tasks VALUES(?,?)`, id, task); err != nil {
 			return false
 		}
@@ -132,7 +174,7 @@ func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
 		(SELECT build_id FROM export_queue WHERE repository=? ORDER BY build_id DESC LIMIT -1 OFFSET 128)`, repo); err != nil {
 		return false
 	}
-	return tx.Commit() == nil
+	return true
 }
 
 // ExportWindow covers queued delivery attempts since the last acknowledgement.

@@ -244,13 +244,10 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 	if historyErr == nil {
 		defer func() { _ = store.Close() }()
 	}
-	save := func() {
-		if store != nil {
-			historyErr = store.Save(run)
-		}
-	}
 	run.OnPhase = func(r *build.Run) error {
-		save()
+		if store != nil {
+			historyErr = store.Save(r)
+		}
 		if events != nil {
 			return events.phase(r)
 		}
@@ -272,10 +269,13 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 		err = execute(streams)
 	}
 	run.Finish(cmd.Context(), err, errors.Is(err, remote.ErrInterrupted))
-	save()
+	var queued bool
+	if store != nil {
+		queued, historyErr = store.SaveAndQueue(run, exportAlias(run.RepositoryID, run.RepositoryName))
+	}
 	if historyErr != nil {
 		cmd.PrintErrf("nova: record build history: %v\n", historyErr)
-	} else if store.QueueProjectExport(run.RepositoryID, exportAlias(run.RepositoryID, run.RepositoryName), run.ID) {
+	} else if queued {
 		startExport(run.RepositoryID)
 	}
 	if logs != nil {

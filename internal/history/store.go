@@ -192,6 +192,10 @@ const columns = `id, started_ns, pid, project, root, dir, workspace, builder, pl
 
 // Save uses short writes; no database lock spans a network call.
 func (s *Store) Save(r *build.Run) error {
+	return s.save(r, nil)
+}
+
+func (s *Store) save(r *build.Run, onFinish func(*sql.Tx, int64) error) error {
 	var pid any
 	switch r.Status {
 	case build.Preparing, build.Queued, build.Syncing, build.Running, build.Retrieving:
@@ -258,6 +262,11 @@ func (s *Store) Save(r *build.Run) error {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_affinity VALUES(?,?,?,?,?)`, id, r.Hint.Tools, r.Hint.Generation, r.ColdWorkspace, string(data)); err != nil {
+			return err
+		}
+	}
+	if pid == nil && onFinish != nil {
+		if err := onFinish(tx, id); err != nil {
 			return err
 		}
 	}

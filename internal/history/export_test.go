@@ -2,12 +2,90 @@ package history
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
 )
+
+func TestSaveAndQueue(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.SetExport(GlobalExport, GlobalExport, false); err != nil {
+		t.Fatal(err)
+	}
+	r := build.Run{Started: time.Now(), RepositoryID: "repo", Status: build.Running}
+	if queued, err := s.SaveAndQueue(&r, "demo"); err != nil || queued {
+		t.Fatalf("active run: %t %v", queued, err)
+	}
+	id := r.ID
+	r.Status, r.Execution = "succeeded", time.Second
+	if queued, err := s.SaveAndQueue(&r, "demo"); err != nil || !queued || r.ID != id {
+		t.Fatalf("finished run: %t %v", queued, err)
+	}
+	// Reopen before delivery, as after an exit between commit and launch.
+	reader, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	n, err := reader.ExportBatch("repo", func(rows []build.Run, c ExportConfig, _ ExportWindow) error {
+		if len(rows) != 1 || rows[0].ID != id || rows[0].Status != "succeeded" ||
+			rows[0].ExportTask != "52194f2328850a79a9bb0e61f0af43e9" || !c.Inherited || c.Alias != "demo" {
+			t.Fatal("missing committed build or incorrect attribution")
+		}
+		return nil
+	})
+	if n != 1 || err != nil {
+		t.Fatalf("delivery: %d %v", n, err)
+	}
+	if err := reader.SetExport("repo", "", false); err != nil {
+		t.Fatal(err)
+	}
+	r.ID = 0
+	if queued, err := s.SaveAndQueue(&r, "demo"); err != nil || queued {
+		t.Fatalf("excluded repository: %t %v", queued, err)
+	}
+}
+
+func TestSaveDespiteQueueFailure(t *testing.T) {
+	for _, action := range []string{"ABORT", "ROLLBACK"} {
+		t.Run(action, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
+			s, err := Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			if err := s.SetExport(GlobalExport, GlobalExport, true); err != nil {
+				t.Fatal(err)
+			}
+			// Fail after writing both the inherited name and the queue row.
+			if _, err := s.db.Exec(fmt.Sprintf(`CREATE TRIGGER break_task BEFORE INSERT ON export_tasks
+				BEGIN SELECT RAISE(%s,'task unavailable'); END`, action)); err != nil {
+				t.Fatal(err)
+			}
+			r := build.Run{Started: time.Now(), RepositoryID: "repo", Status: "failed", FailedPhase: build.Running}
+			if queued, err := s.SaveAndQueue(&r, "demo"); err != nil || queued {
+				t.Fatalf("save: %t %v", queued, err)
+			}
+			if got, err := s.Get(r.ID); err != nil || got.Status != "failed" || got.FailedPhase != build.Running {
+				t.Fatalf("lost build: %v", err)
+			}
+			if c, err := s.ExportConfig("repo"); err != nil || c.Pending != 0 || c.Alias != "" {
+				t.Fatalf("leaked partial queue state: %+v %v", c, err)
+			}
+		})
+	}
+}
 
 func TestExportEvidence(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -72,8 +150,8 @@ func BenchmarkForegroundHistory(b *testing.B) {
 			}
 			save := func() {
 				r := build.Run{Started: time.Now(), Status: "succeeded", Execution: time.Second,
-					Argv: []string{"go", "test"}, Total: 2 * time.Second, CacheHit: new(false)}
-				if err := s.Save(&r); err != nil || s.QueueProjectExport("repo", "demo", r.ID) != (mode != "off") {
+					RepositoryID: "repo", Argv: []string{"go", "test"}, Total: 2 * time.Second, CacheHit: new(false)}
+				if queued, err := s.SaveAndQueue(&r, "demo"); err != nil || queued != (mode != "off") {
 					b.Fatalf("save and queue: %v", err)
 				}
 			}

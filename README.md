@@ -132,8 +132,10 @@ nova history export status
 
 Use the registered alias for your project. This setting is local to your
 machine and covers linked worktrees, not separate clones. Neither `nova.toml`
-nor automatic routing enables telemetry. After saving a finished build,
-Nova starts a short-lived background uploader. No watcher needs to stay open.
+nor automatic routing enables telemetry. Nova queues a finished build in
+the same transaction that saves its history. Queue failures roll back
+independently so history can still be saved. After commit, Nova starts
+a short-lived background uploader. No watcher needs to stay open.
 Builds do not wait for Keychain or network I/O. Refresh Resonance to see
 new activity.
 
