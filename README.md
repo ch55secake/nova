@@ -145,6 +145,26 @@ entries; an in-flight request may finish. Changing the alias or builder
 preference also discards queued entries. Run `nova history export inherit`
 to remove an override or exclusion and use the global default again.
 
+Only the opted-in background uploader adds `X-Resonance-Health` to an
+existing trace request. Manual exports, `--watch` and `flush` send no
+header. It is compact ASCII JSON (at most 512 bytes), with no identifiers
+or user content:
+
+- `v` is 1. `at_ms` is the report time and `since_ms` starts the current
+  repository delivery window, both in Unix milliseconds. `errors` counts
+  prior failed queued attempts, including credential failures and failed
+  flushes. Nova keeps only the start time and count locally, best effort,
+  and resets them on successful dequeue or a policy change that clears
+  the queue.
+- `depth` estimates waiting builds at selection, excluding the current
+  batch. `bytes` is the exact protobuf body length. Retries have no
+  exhaustion limit. Nova omits `dropped` because the uploader cannot
+  reliably observe queue evictions.
+- `samples` counts runs in this batch (1–32). `p95_us` is the nearest-rank
+  95th percentile of the time to construct and append each run's spans,
+  in whole microseconds. It excludes database access, protobuf encoding,
+  credential lookup and network time.
+
 For older builds, select the exact directory name shown in history:
 
 ```sh

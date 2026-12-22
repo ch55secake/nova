@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/ch55secake/nova/internal/build"
 )
@@ -65,9 +66,11 @@ func (s *Store) setExport(repo, alias string, builders, inherit bool) error {
 	if repo == GlobalExport {
 		scope = `repository NOT IN (SELECT repository FROM export_projects)`
 	}
-	if _, err = tx.Exec(`DELETE FROM export_queue WHERE `+scope+` AND (?4 OR NOT EXISTS
-		(SELECT 1 FROM export_projects WHERE repository=?1 AND alias=?2 AND builders=?3))`, repo, alias, builders, inherit); err != nil {
-		return err
+	for _, table := range []string{"export_queue", "export_failures"} {
+		if _, err = tx.Exec(`DELETE FROM `+table+` WHERE `+scope+` AND (?4 OR NOT EXISTS
+			(SELECT 1 FROM export_projects WHERE repository=?1 AND alias=?2 AND builders=?3))`, repo, alias, builders, inherit); err != nil {
+			return err
+		}
 	}
 	if inherit || (repo == GlobalExport && alias == "") {
 		_, err = tx.Exec(`DELETE FROM export_projects WHERE repository=?`, repo)
@@ -132,9 +135,15 @@ func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
 	return tx.Commit() == nil
 }
 
+// ExportWindow covers queued delivery attempts since the last acknowledgement.
+type ExportWindow struct {
+	SinceMS  int64
+	Failures int64
+}
+
 // ExportBatch closes the cursor before sending. A failed upload leaves the
 // batch queued; stable trace/span IDs make retries safe after a crash.
-func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) error) (int, error) {
+func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig, ExportWindow) error) (int, error) {
 	c, err := s.ExportConfig(repo)
 	if err != nil || c.Pending == 0 || c.Alias == "" {
 		return 0, err
@@ -159,7 +168,26 @@ func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) er
 	if err := rows.Err(); err != nil || len(runs) == 0 {
 		return 0, err
 	}
-	if err := send(runs, c); err != nil {
+	// Diagnostics are best effort. Never hold a transaction across delivery,
+	// or reintroduce failures after a policy change cleared the batch.
+	var w ExportWindow
+	err = s.db.QueryRow(`SELECT since_ms,attempts FROM export_failures WHERE repository=?`, repo).
+		Scan(&w.SinceMS, &w.Failures)
+	if errors.Is(err, sql.ErrNoRows) {
+		w = ExportWindow{SinceMS: time.Now().UnixMilli()}
+	} else if err != nil {
+		// An unreadable counter is not evidence of zero failures.
+		w = ExportWindow{}
+	}
+	if err := send(runs, c, w); err != nil {
+		if w.SinceMS == 0 {
+			return 0, err
+		}
+		_, _ = s.db.Exec(`INSERT INTO export_failures
+			SELECT ?1,?5,1 WHERE `+samePolicy+` AND EXISTS
+			(SELECT 1 FROM export_queue WHERE repository=?1 AND build_id=?6)
+			ON CONFLICT(repository) DO UPDATE SET attempts=min(attempts+1,9007199254740991)`,
+			repo, c.Alias, c.Builders, c.Inherited, w.SinceMS, runs[len(runs)-1].ID)
 		return 0, err
 	}
 	tx, err := s.db.Begin()
@@ -171,6 +199,9 @@ func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) er
 		if _, err = tx.Exec(`DELETE FROM export_queue WHERE repository=? AND build_id=?`, repo, r.ID); err != nil {
 			return 0, err
 		}
+	}
+	if w.Failures > 0 {
+		_, _ = tx.Exec(`DELETE FROM export_failures WHERE repository=?`, repo)
 	}
 	return len(runs), tx.Commit()
 }

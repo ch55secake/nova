@@ -58,7 +58,7 @@ func exportControls() []*cobra.Command {
 		case "inherit":
 			err = store.InheritExport(repo)
 		case "flush":
-			err = flushExports(cmd.Context(), store, repo)
+			err = flushExports(cmd.Context(), store, repo, false)
 		}
 		if err != nil {
 			return err
@@ -106,7 +106,7 @@ func exportControls() []*cobra.Command {
 				return err
 			}
 			defer func() { _ = store.Close() }()
-			return flushExports(cmd.Context(), store, args[0])
+			return flushExports(cmd.Context(), store, args[0], true)
 		}},
 	}
 }
@@ -130,7 +130,7 @@ func startExport(repo string) {
 	}
 }
 
-func flushExports(ctx context.Context, store *history.Store, repo string) error {
+func flushExports(ctx context.Context, store *history.Store, repo string, background bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -146,7 +146,10 @@ func flushExports(ctx context.Context, store *history.Store, repo string) error 
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	for {
-		n, err := store.ExportBatch(repo, func(runs []build.Run, c history.ExportConfig) error {
+		n, err := store.ExportBatch(repo, func(runs []build.Run, c history.ExportConfig, w history.ExportWindow) error {
+			if background && w.SinceMS != 0 {
+				return resonance.SendQueued(ctx, runs, c.Alias, c.Builders, c.Pending, w.SinceMS, w.Failures)
+			}
 			_, err := resonance.Send(ctx, runs, c.Alias, c.Builders)
 			return err
 		})

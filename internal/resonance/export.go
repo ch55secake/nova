@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,18 +132,68 @@ func credential(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func Send(ctx context.Context, runs []build.Run, project string, builders bool) (int, error) {
-	httpClient := &http.Client{
+func client() *http.Client {
+	return &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return send(ctx, httpClient, runs, project, builders, credential)
 }
 
-func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, lookup func(context.Context) ([]byte, error)) (int, error) {
+func Send(ctx context.Context, runs []build.Run, project string, builders bool) (int, error) {
+	return send(ctx, client(), runs, project, builders, credential, nil)
+}
+
+type queueHealth struct {
+	sinceMS, failures int64
+	depth             int
+}
+
+func SendQueued(ctx context.Context, runs []build.Run, project string, builders bool, pending int, sinceMS, failures int64) error {
+	h := queueHealth{sinceMS, failures, max(0, pending-len(runs))}
+	_, err := send(ctx, client(), runs, project, builders, credential, &h)
+	return err
+}
+
+func (h queueHealth) attach(req *http.Request, samples []int64, size int) {
+	const safe = 1<<53 - 1
+	now := time.Now().UnixMilli()
+	if h.sinceMS < 0 || h.sinceMS > now || now > safe || h.failures < 0 || h.failures > safe ||
+		h.depth < 0 || h.depth > 128 || len(samples) == 0 || len(samples) > 256 {
+		return
+	}
+	slices.Sort(samples)
+	// Nearest rank: ceil(0.95*n), converted to a zero-based index.
+	p95 := samples[(95*len(samples)-1)/100]
+	data, err := json.Marshal(struct {
+		Version int   `json:"v"`
+		At      int64 `json:"at_ms"`
+		Since   int64 `json:"since_ms"`
+		Depth   int   `json:"depth"`
+		Errors  int64 `json:"errors"`
+		Samples int   `json:"samples"`
+		P95     int64 `json:"p95_us"`
+		Bytes   int   `json:"bytes"`
+	}{1, now, h.sinceMS, h.depth, h.failures, len(samples), min(p95, safe), size})
+	if err == nil && len(data) <= 512 {
+		req.Header.Set("X-Resonance-Health", string(data))
+	}
+}
+
+func send(ctx context.Context, c *http.Client, runs []build.Run, project string, builders bool, lookup func(context.Context) ([]byte, error), health *queueHealth) (int, error) {
 	scope := &trace.ScopeSpans{}
+	var samples []int64
+	if health != nil {
+		samples = make([]int64, 0, min(len(runs), 256))
+	}
 	for _, r := range runs {
+		var start time.Time
+		if health != nil {
+			start = time.Now()
+		}
 		scope.Spans = append(scope.Spans, spans(r, project, builders)...)
+		if health != nil && len(samples) < 256 {
+			samples = append(samples, time.Since(start).Microseconds())
+		}
 	}
 	if len(scope.Spans) == 0 {
 		return 0, nil
@@ -167,6 +219,9 @@ func send(ctx context.Context, c *http.Client, runs []build.Run, project string,
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	req.Header.Set("CF-Access-Client-Id", client)
 	req.Header.Set("CF-Access-Client-Secret", secret)
+	if health != nil {
+		health.attach(req, samples, len(payload))
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("request to Resonance failed; check connectivity")
