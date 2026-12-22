@@ -23,23 +23,28 @@ func TestExportQueue(t *testing.T) {
 		}
 		return r.ID
 	}
-	if store.QueueExport("repo", save()) {
+	if store.QueueProjectExport("repo", "demo", save()) {
 		t.Fatal("export enabled by default")
 	}
 	if err := store.SetExport("repo", "demo", false); err != nil {
 		t.Fatal(err)
 	}
 	id := save()
-	if !store.QueueExport("repo", id) || store.QueueExport("other", save()) {
+	t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
+	if !store.QueueProjectExport("repo", "demo", id) || store.QueueProjectExport("other", "other", save()) {
 		t.Fatal("unexpected project selection")
 	}
 	offline := errors.New("offline")
+	t.Setenv("OPENCODE_SESSION_ID", "")
 	_, err = store.ExportBatch("repo", func(rows []build.Run, c ExportConfig) error {
 		if c.Alias != "demo" || c.Builders || len(rows) != 1 || rows[0].ID != id || rows[0].Status != "failed" {
 			t.Fatal("wrong batch")
 		}
+		if rows[0].ExportTask != "52194f2328850a79a9bb0e61f0af43e9" {
+			t.Fatal("queued task does not match Caelum's OpenCode identity")
+		}
 		// A concurrent build must still be able to save during upload.
-		if !store.QueueExport("repo", save()) {
+		if !store.QueueProjectExport("repo", "demo", save()) {
 			t.Fatal("lost concurrent build")
 		}
 		return offline
@@ -51,13 +56,18 @@ func TestExportQueue(t *testing.T) {
 		if c.Pending != 2 || len(rows) != 2 {
 			t.Fatal("failed upload was not retried")
 		}
+		for _, r := range rows {
+			if (r.ID == id) != (r.ExportTask != "") {
+				t.Fatal("retry attributed a build to the wrong session")
+			}
+		}
 		return nil
 	})
 	if n != 2 || err != nil {
 		t.Fatalf("retry: %d %v", n, err)
 	}
 	for range 130 {
-		if !store.QueueExport("repo", save()) {
+		if !store.QueueProjectExport("repo", "demo", save()) {
 			t.Fatal("queue failed")
 		}
 	}
@@ -70,13 +80,68 @@ func TestExportQueue(t *testing.T) {
 	if c, err := store.ExportConfig("repo"); err != nil || c.Pending != 0 {
 		t.Fatalf("changed policy retained data: %+v %v", c, err)
 	}
-	if !store.QueueExport("repo", save()) {
+	if !store.QueueProjectExport("repo", "demo", save()) {
 		t.Fatal("queue failed")
 	}
 	if err := store.SetExport("repo", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if store.QueueExport("repo", save()) {
+	if store.QueueProjectExport("repo", "demo", save()) {
 		t.Fatal("disabled queue still accepting data")
+	}
+}
+
+func TestGlobalExport(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	set := func(repo, alias string) {
+		t.Helper()
+		if err := store.SetExport(repo, alias, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue := func(repo string) bool {
+		t.Helper()
+		r := build.Run{Status: "succeeded", Started: time.Now(), Execution: time.Second}
+		if err := store.Save(&r); err != nil {
+			t.Fatal(err)
+		}
+		return store.QueueProjectExport(repo, "primary", r.ID)
+	}
+	set("private", "")
+	set("custom", "demo")
+	set(GlobalExport, GlobalExport)
+	if queue("private") || !queue("custom") || !queue("new") {
+		t.Fatal("unexpected global selection")
+	}
+	n, err := store.ExportBatch("new", func(rows []build.Run, c ExportConfig) error {
+		if c.Alias != "primary" || !c.Inherited || c.Builders {
+			t.Fatalf("unexpected policy: %+v", c)
+		}
+		return nil
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	if !queue("new") {
+		t.Fatal("could not requeue")
+	}
+	set(GlobalExport, "")
+	if queue("new") {
+		t.Fatal("global export still active")
+	}
+	set(GlobalExport, GlobalExport)
+	if c, err := store.ExportConfig("new"); err != nil || c.Pending != 0 {
+		t.Fatalf("inherited queue survived disable: %+v %v", c, err)
+	}
+	if c, err := store.ExportConfig("custom"); err != nil || c.Pending != 1 || c.Alias != "demo" {
+		t.Fatalf("explicit setting lost: %+v %v", c, err)
+	}
+	if queue("private") {
+		t.Fatal("exclusion lost")
 	}
 }

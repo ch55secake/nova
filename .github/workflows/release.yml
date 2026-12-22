@@ -25,8 +25,13 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONFLUX_RESONANCE_PROJECT: nova
     outputs:
       tag: ${{ steps.package.outputs.tag }}
       artifact: ${{ steps.package.outputs.artifact }}
@@ -43,9 +48,6 @@ jobs:
         with:
           version: v2.20.6
           install-only: true
-      - name: Rehearse on the PR merge commit in this checkout only
-        if: github.event_name == 'pull_request'
-        run: git switch -C main "$GITHUB_SHA"
       - name: Check for a previously tagged run
         id: source
         env:
@@ -87,12 +89,68 @@ jobs:
             dist/
           if-no-files-found: error
 
+  package-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - run: bash .github/scripts/install-conflux.sh
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+        with:
+          version: v2.20.6
+          install-only: true
+      - name: Rehearse on the PR merge commit in this checkout only
+        run: git switch -C main "$GITHUB_SHA"
+      - name: Check for a previously tagged run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag=$(git tag --points-at HEAD | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/')
+          if [[ -n "$tag" ]]; then
+            [[ -z "$VERSION" || "v$VERSION" == "$tag" ]]
+            conflux verify --tag "$tag" || {
+              echo "::error::Check $tag and rerun the original failed release job to reuse its archives."
+              exit 1
+            }
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            latest=$(git tag --merged HEAD --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++')
+            if [[ "$latest" != "$(gh release view --json tagName --jq .tagName)" ]]; then
+              echo "::error::Reconcile $latest with the latest published release before choosing a new version."
+              exit 1
+            fi
+          fi
+      - name: Build workers, package Nova and verify the archives
+        if: steps.source.outputs.published != 'true'
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          conflux release --version "$VERSION" --apply
+          tag=$(jq -er .Tag release.json)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "artifact=nova-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
   release:
     needs: package
     if: github.ref == 'refs/heads/main' && needs.package.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+    env:
+      CONFLUX_RESONANCE_PROJECT: nova
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

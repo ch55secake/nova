@@ -13,10 +13,11 @@ import (
 // Routing shares only the decision to route commands. Scan still resolves
 // configuration and workspace identity from the current checkout.
 type Routing struct {
-	Root         string
-	RepositoryID string
-	repository   string
-	optOut       string
+	Root           string
+	RepositoryID   string
+	RepositoryName string
+	repository     string
+	optOut         string
 }
 
 func DiscoverRouting(ctx context.Context, cwd string) (Routing, error) {
@@ -42,10 +43,18 @@ func DiscoverRouting(ctx context.Context, cwd string) (Routing, error) {
 	}
 	dir := filepath.Join(home, ".nova", "routing")
 	return Routing{
-		Root: paths[0], RepositoryID: repo,
+		Root: paths[0], RepositoryID: repo, RepositoryName: repositoryName(paths[1]),
 		repository: filepath.Join(dir, repo+".enabled"),
 		optOut:     filepath.Join(dir, tree+".disabled"),
 	}, nil
+}
+
+// A linked worktree's own directory name is not the project name.
+func repositoryName(common string) string {
+	if filepath.Base(common) != ".git" {
+		return ""
+	}
+	return strings.ToLower(filepath.Base(filepath.Dir(common)))
 }
 
 // A new clone reusing a path should not inherit its predecessor's preferences.

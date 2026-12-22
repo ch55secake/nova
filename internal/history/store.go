@@ -116,6 +116,14 @@ const schema = `
 		build_id INTEGER PRIMARY KEY, repository TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS export_pending ON export_queue(repository,build_id);
+	CREATE TABLE IF NOT EXISTS export_tasks (
+		build_id INTEGER PRIMARY KEY, task TEXT NOT NULL
+	);
+	CREATE TRIGGER IF NOT EXISTS forget_export_task AFTER DELETE ON export_queue
+	BEGIN DELETE FROM export_tasks WHERE build_id=OLD.build_id; END;
+	CREATE TABLE IF NOT EXISTS export_names (
+		repository TEXT PRIMARY KEY, alias TEXT NOT NULL
+	);
 `
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -351,15 +359,22 @@ func (s *Store) Get(id int64) (build.Run, error) {
 }
 
 func scan(row interface{ Scan(...any) error }) (build.Run, error) {
+	return scanBuild(row, false)
+}
+
+func scanBuild(row interface{ Scan(...any) error }, exporting bool) (build.Run, error) {
 	var r build.Run
 	var started int64
 	var pid *int
 	var argv, artifacts []byte
-	err := row.Scan(&r.ID, &started, &pid, &r.Project, &r.Root, &r.Dir, &r.Workspace, &r.Builder, &r.Platform,
+	fields := []any{&r.ID, &started, &pid, &r.Project, &r.Root, &r.Dir, &r.Workspace, &r.Builder, &r.Platform,
 		&r.Branch, &r.Head, &r.Dirty, &argv, &r.Status, &r.FailedPhase, &r.ExitCode,
 		&r.Queue, &r.Sync, &r.Execution, &r.Retrieval, &r.Total,
-		&r.Upload.Files, &r.Upload.Bytes, &r.Download.Files, &r.Download.Bytes, &artifacts)
-	if err != nil {
+		&r.Upload.Files, &r.Upload.Bytes, &r.Download.Files, &r.Download.Bytes, &artifacts}
+	if exporting {
+		fields = append(fields, &r.ExportTask)
+	}
+	if err := row.Scan(fields...); err != nil {
 		return r, err
 	}
 	r.Started = time.Unix(0, started)

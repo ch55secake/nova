@@ -40,26 +40,28 @@ type Run struct {
 	ColdWorkspace  bool
 	Affinity       *Affinity
 
-	Profile      bool
-	Spans        []Span
-	Session      string
-	CacheHit     *bool
-	Bench        *Benchmark
-	ID           int64
-	Started      time.Time
-	Project      string
-	Root         string
-	RemoteRoot   string
-	Dir          string
-	Workspace    string
-	RepositoryID string `json:"-"`
-	MaxJobs      int
-	Builder      string
-	Platform     string
-	Branch       string
-	Head         string
-	Dirty        bool
-	Argv         []string
+	Profile        bool
+	Spans          []Span
+	Session        string
+	ExportTask     string `json:"-"`
+	CacheHit       *bool
+	Bench          *Benchmark
+	ID             int64
+	Started        time.Time
+	Project        string
+	Root           string
+	RemoteRoot     string
+	Dir            string
+	Workspace      string
+	RepositoryID   string `json:"-"`
+	RepositoryName string `json:"-"`
+	MaxJobs        int
+	Builder        string
+	Platform       string
+	Branch         string
+	Head           string
+	Dirty          bool
+	Argv           []string
 
 	Status      string
 	FailedPhase string

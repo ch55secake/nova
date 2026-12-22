@@ -1,23 +1,45 @@
 package history
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"regexp"
 
 	"github.com/ch55secake/nova/internal/build"
 )
 
+// Repository IDs are hex digests. This row supplies the machine-wide default.
+const GlobalExport = "*"
+
 // Export preferences are local to the client, never read from a checkout.
 type ExportConfig struct {
-	Alias    string
-	Builders bool
-	Pending  int
+	Alias     string
+	Builders  bool
+	Pending   int
+	Inherited bool
 }
+
+// An explicit row (including an empty alias for an exclusion) wins over '*'.
+const exportPolicy = `SELECT
+	CASE WHEN repository=?1 THEN alias ELSE
+		coalesce((SELECT alias FROM export_names WHERE repository=?1),'') END AS alias,
+	builders, repository<>?1 AS inherited
+	FROM export_projects WHERE repository IN (?1,'*')
+	ORDER BY repository=?1 DESC LIMIT 1`
+
+// Recheck the policy in the statement that queues or selects the batch.
+const samePolicy = `EXISTS (SELECT 1 FROM (` + exportPolicy + `)
+	WHERE alias=?2 AND builders=?3 AND inherited=?4)`
 
 func (s *Store) ExportConfig(repo string) (ExportConfig, error) {
 	var c ExportConfig
-	err := s.db.QueryRow(`SELECT alias,builders,(SELECT count(*) FROM export_queue WHERE repository=?)
-		FROM export_projects WHERE repository=?`, repo, repo).Scan(&c.Alias, &c.Builders, &c.Pending)
+	err := s.db.QueryRow(`SELECT alias,builders,inherited,
+		(SELECT count(*) FROM export_queue WHERE repository=?1)
+		FROM (`+exportPolicy+`)`, repo).Scan(&c.Alias, &c.Builders, &c.Inherited, &c.Pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, nil
 	}
@@ -25,17 +47,29 @@ func (s *Store) ExportConfig(repo string) (ExportConfig, error) {
 }
 
 func (s *Store) SetExport(repo, alias string, builders bool) error {
+	return s.setExport(repo, alias, builders, false)
+}
+
+func (s *Store) InheritExport(repo string) error {
+	return s.setExport(repo, "", false, true)
+}
+
+func (s *Store) setExport(repo, alias string, builders, inherit bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	// Never reassign queued work to a new alias or broader policy.
-	if _, err = tx.Exec(`DELETE FROM export_queue WHERE repository=? AND NOT EXISTS
-		(SELECT 1 FROM export_projects WHERE repository=? AND alias=? AND builders=?)`, repo, repo, alias, builders); err != nil {
+	scope := `repository=?1`
+	if repo == GlobalExport {
+		scope = `repository NOT IN (SELECT repository FROM export_projects)`
+	}
+	if _, err = tx.Exec(`DELETE FROM export_queue WHERE `+scope+` AND (?4 OR NOT EXISTS
+		(SELECT 1 FROM export_projects WHERE repository=?1 AND alias=?2 AND builders=?3))`, repo, alias, builders, inherit); err != nil {
 		return err
 	}
-	if alias == "" {
+	if inherit || (repo == GlobalExport && alias == "") {
 		_, err = tx.Exec(`DELETE FROM export_projects WHERE repository=?`, repo)
 	} else {
 		_, err = tx.Exec(`INSERT OR REPLACE INTO export_projects VALUES(?,?,?)`, repo, alias, builders)
@@ -46,13 +80,26 @@ func (s *Store) SetExport(repo, alias string, builders bool) error {
 	return tx.Commit()
 }
 
-// QueueExport is best effort: history and command exit status take precedence.
-func (s *Store) QueueExport(repo string, id int64) bool {
+var openCodeID = regexp.MustCompile(`^ses_[A-Za-z0-9]{1,128}$`)
+
+// Match Caelum's v1 identity before the detached worker loses the caller's
+// environment. Never persist the session ID or infer it from a later flush.
+func exportTask(alias string) string {
+	id := os.Getenv("OPENCODE_SESSION_ID")
+	if !openCodeID.MatchString(id) {
+		return ""
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf(`["caelum", "%s", ["OpenCode", "%s"]]`, alias, id)))
+	return hex.EncodeToString(key[16:])
+}
+
+// QueueProjectExport is best effort: history and command exit status take precedence.
+func (s *Store) QueueProjectExport(repo, name string, id int64) bool {
 	if repo == "" || id <= 0 {
 		return false
 	}
 	c, err := s.ExportConfig(repo)
-	if err != nil || c.Alias == "" {
+	if err != nil || (!c.Inherited && c.Alias == "") || (c.Inherited && name == "") {
 		return false
 	}
 	tx, err := s.db.Begin()
@@ -60,13 +107,23 @@ func (s *Store) QueueExport(repo string, id int64) bool {
 		return false
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.Exec(`INSERT OR IGNORE INTO export_queue SELECT ?,repository FROM export_projects
-		WHERE repository=? AND alias=? AND builders=?`, id, repo, c.Alias, c.Builders)
+	if c.Inherited && c.Alias == "" {
+		if _, err = tx.Exec(`INSERT OR IGNORE INTO export_names VALUES(?,?)`, repo, name); err != nil {
+			return false
+		}
+		c.Alias = name
+	}
+	res, err := tx.Exec(`INSERT OR IGNORE INTO export_queue SELECT ?5,?1 WHERE `+samePolicy, repo, c.Alias, c.Builders, c.Inherited, id)
 	if err != nil {
 		return false
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return false
+	}
+	if task := exportTask(c.Alias); task != "" {
+		if _, err = tx.Exec(`INSERT INTO export_tasks VALUES(?,?)`, id, task); err != nil {
+			return false
+		}
 	}
 	if _, err = tx.Exec(`DELETE FROM export_queue WHERE build_id IN
 		(SELECT build_id FROM export_queue WHERE repository=? ORDER BY build_id DESC LIMIT -1 OFFSET 128)`, repo); err != nil {
@@ -79,19 +136,21 @@ func (s *Store) QueueExport(repo string, id int64) bool {
 // batch queued; stable trace/span IDs make retries safe after a crash.
 func (s *Store) ExportBatch(repo string, send func([]build.Run, ExportConfig) error) (int, error) {
 	c, err := s.ExportConfig(repo)
-	if err != nil || c.Pending == 0 {
+	if err != nil || c.Pending == 0 || c.Alias == "" {
 		return 0, err
 	}
-	rows, err := s.db.Query(`SELECT `+columns+` FROM builds WHERE id IN
-		(SELECT build_id FROM export_queue JOIN export_projects USING(repository)
-		WHERE repository=? AND alias=? AND builders=? ORDER BY build_id LIMIT 32)`, repo, c.Alias, c.Builders)
+	rows, err := s.db.Query(`SELECT `+columns+`,
+		coalesce((SELECT task FROM export_tasks WHERE build_id=builds.id),'')
+		FROM builds WHERE id IN
+		(SELECT build_id FROM export_queue WHERE repository=?1 AND `+samePolicy+`
+		ORDER BY build_id LIMIT 32)`, repo, c.Alias, c.Builders, c.Inherited)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = rows.Close() }()
 	var runs []build.Run
 	for rows.Next() {
-		r, err := scan(rows)
+		r, err := scanBuild(rows, true)
 		if err != nil {
 			return 0, err
 		}
