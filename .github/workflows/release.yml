@@ -1,4 +1,4 @@
-name: Release
+name: release
 
 on:
   push:
@@ -165,8 +165,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.package.outputs.tag }}
         run: |
-          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" \
-            '.Commit == $sha and .Repository == $repo and .Tag == $tag' release.json
+          if ! jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" \
+            '.Commit == $sha and .Repository == $repo and .Tag == $tag' release.json >/dev/null; then
+            echo "::error::Expected release.json for $GITHUB_REPOSITORY $TAG at $GITHUB_SHA. Check the package job's handoff."
+            exit 1
+          fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           conflux stage verify
           git update-ref "refs/conflux/releases/$TAG" "$GITHUB_SHA" ""
