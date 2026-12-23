@@ -1,7 +1,7 @@
 # Nova agent integration
 # Sourced by non-interactive Zsh command shells. A child script can inherit
 # the shims and change directories, so each build also checks its own cwd.
-if [[ -o interactive || ( -z ${OPENCODE_SESSION_ID-} && -z ${CODEX_THREAD_ID-} ) ]]; then
+if [[ -o interactive || ( -z ${OPENCODE_SESSION_ID-} && -z ${CODEX_THREAD_ID-} && -z ${ANTIGRAVITY_CONVERSATION_ID-} ) ]]; then
   if [[ -n ${NOVA_AGENT_BIN-} ]]; then
     path=("${(@)path:#$NOVA_AGENT_BIN}")
     unset NOVA_AGENT_BIN

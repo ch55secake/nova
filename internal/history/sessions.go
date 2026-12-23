@@ -19,7 +19,9 @@ import (
 // environment value, which is supplied by the calling process.
 func SessionID() string {
 	for _, source := range []struct{ name, key string }{
-		{"opencode", "OPENCODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"},
+		{"opencode", "OPENCODE_SESSION_ID"},
+		{"codex", "CODEX_THREAD_ID"},
+		{"antigravity", "ANTIGRAVITY_CONVERSATION_ID"},
 	} {
 		if id := os.Getenv(source.key); id != "" {
 			return fmt.Sprintf("%s:%.6x", source.name, sha256.Sum256([]byte(id)))

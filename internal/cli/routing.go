@@ -11,7 +11,7 @@ func integrateCommand() *cobra.Command {
 	var dir string
 	group.PersistentFlags().StringVar(&dir, "dir", "", "use a dedicated output directory without editing .zshenv")
 	for _, action := range []struct{ name, help string }{
-		{"agents", "Install Zsh integration for OpenCode and Codex"},
+		{"agents", "Install Zsh integration for OpenCode, Codex and Antigravity"},
 		{"status", "Inspect the installed agent integration"},
 		{"remove", "Uninstall the agent integration"},
 	} {
