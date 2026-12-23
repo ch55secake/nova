@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ch55secake/nova/internal/boatprovider"
 	"github.com/ch55secake/nova/internal/config"
 )
 
@@ -108,15 +109,36 @@ func (p pool) busy() (bool, error) {
 	return false, f.Close()
 }
 
+func (p pool) boat() boatprovider.Provider {
+	return boatprovider.Provider{Name: p.provider, ClientID: p.BoatClientID, Home: p.home, TTL: p.ttl}
+}
+
+// Lifecycle operations run under the same cross-process gate as OAuth changes.
+func (p pool) operation(ctx context.Context, action, id string, timeout time.Duration) (string, error) {
+	if p.BoatClientID != "" {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return p.boat().Run(ctx, action, id)
+	}
+	commands := map[string][]string{"create": p.Create, "check": p.Check, "renew": p.Renew, "destroy": p.Destroy}
+	out, err := p.call(ctx, commands[action], id, timeout)
+	if exit, ok := errors.AsType[*exec.ExitError](err); action == "check" && ok && exit.ExitCode() == 3 {
+		return "", errLeaseGone
+	}
+	return out, err
+}
+
+var errLeaseGone = errors.New("provider lease expired")
+
 func (p pool) remove(ctx context.Context, s sessionState) error {
-	if _, err := p.call(ctx, p.Destroy, s.ID, 2*time.Minute); err != nil {
+	if _, err := p.operation(ctx, "destroy", s.ID, 2*time.Minute); err != nil {
 		return fmt.Errorf("destroy %s lease %s: %w", p.provider, s.ID, err)
 	}
 	return os.Remove(filepath.Join(p.dir, "session.json"))
 }
 
 func (p pool) renew(ctx context.Context, s sessionState) error {
-	if _, err := p.call(ctx, p.Renew, s.ID, min(p.ttl/4, 2*time.Minute)); err != nil {
+	if _, err := p.operation(ctx, "renew", s.ID, min(p.ttl/4, 2*time.Minute)); err != nil {
 		return fmt.Errorf("renew %s lease %s: %w", p.provider, s.ID, err)
 	}
 	s.Expires = time.Now().Add(p.ttl)
@@ -132,8 +154,8 @@ func (p pool) alive(ctx context.Context, s sessionState) (bool, error) {
 	if err := p.policy.CheckHost(s.Host); err != nil {
 		return false, err
 	}
-	_, err := p.call(ctx, p.Check, s.ID, 2*time.Minute)
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 3 {
+	_, err := p.operation(ctx, "check", s.ID, 2*time.Minute)
+	if errors.Is(err, boatprovider.ErrGone) || errors.Is(err, errLeaseGone) {
 		return false, nil
 	}
 	if err != nil {
@@ -178,7 +200,7 @@ func (p pool) acquire(ctx context.Context, s sessionState) (sessionState, error)
 	if err := p.save(s); err != nil {
 		return s, err
 	}
-	host, err := p.call(ctx, p.Create, s.ID, 10*time.Minute)
+	host, err := p.operation(ctx, "create", s.ID, 10*time.Minute)
 	if err == nil {
 		err = p.policy.CheckHost(host)
 	}

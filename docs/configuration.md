@@ -365,15 +365,45 @@ third run a 30-second startup projected no saving (4.694 s permanent,
 4.765 s measured). Neither batch reached the pressure threshold. These
 measurements check permanent timing accuracy, not VM performance.
 
-### Boat adapter
+### Boat
 
-The optional [Boat adapter](../contrib/providers/boat.py) needs Python 3.9+,
-the authenticated `boat` CLI on PATH (or `BOAT_BIN`), curl and OpenSSH.
-Use `["/absolute/path/python3", "/absolute/path/boat.py", "create"]`
-and the corresponding `check`, `renew` and `destroy` arrays. Put
-`Include ~/.ssh/nova-boat/*/config` before your first SSH `Host` block.
-The adapter uses api.ipify.org to restrict inbound access to the client's
-IPv4 address and pins the SSH host key through the provider API.
+Nova can manage Boat sandboxes directly with the [Go SDK](https://github.com/caelurium/boat-sdk-go).
+Register a [public OAuth app](https://docs.boat.dev/oauth-apps) without a
+secret, with redirect URI `http://localhost/callback`. Put its public client
+ID in your user `policy.toml`:
+
+```toml
+[providers.boat]
+boat_client_id = "boatapp_..."
+idle_timeout = "2h"
+```
+
+Put `Include ~/.ssh/nova-boat/*/config` before the first `Host` block in
+`~/.ssh/config`. Nova uses OpenSSH, pins the sandbox's host key through
+the authenticated API and uses api.ipify.org to restrict direct inbound
+access to your current public IPv4 address.
+
+```sh
+nova providers login boat
+nova run --provision boat -- go test ./...
+nova providers status boat
+nova providers stop boat
+nova providers logout boat
+```
+
+Login opens a browser and listens on a temporary loopback port. Grant
+`sandbox.read`, `sandbox.create`, `sandbox.update`, `sandbox.delete-own`,
+`exec` and `network.write`. Nova stores the grant in macOS Keychain or
+Linux Secret Service and rotates tokens under the provider lock. If login
+is required again, background builds keep waiting on permanent builders.
+Stop the lease before switching accounts or revoking access. Provisioning
+can incur charges; automatic overflow still requires the autoscaling policy
+above with `provider = "boat"`.
+
+To migrate from the [Python adapter](../contrib/providers/boat.py), stop
+its lease first, then replace the `create`, `check`, `renew` and `destroy`
+arrays with `boat_client_id` and sign in through Nova. The native provider
+doesn't use the Boat CLI session.
 
 ## Parallel builds
 

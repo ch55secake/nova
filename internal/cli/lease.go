@@ -60,6 +60,40 @@ func newLeaseID() string { return "nova-" + strings.ToLower(rand.Text()) }
 
 func providersCommand(c *config.Config) *cobra.Command {
 	group := &cobra.Command{Use: "providers", Short: "Manage reusable provider builders"}
+	for _, action := range []string{"login", "logout"} {
+		group.AddCommand(&cobra.Command{Use: action + " NAME", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+			l := lease{policy: c.Policy, provider: args[0]}
+			h, err := l.hooks(cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if h.BoatClientID == "" {
+				return fmt.Errorf("configure boat_client_id in policy.toml for provider %s", l.provider)
+			}
+			p := l.pool(h)
+			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
+			defer cancel()
+			b := p.boat()
+			if action == "login" {
+				// Do not hold the lease gate while the user is in the browser.
+				tokens, err := b.Login(ctx, cmd.ErrOrStderr())
+				if err != nil {
+					return err
+				}
+				if err := p.locked(ctx, func(sessionState) error { return b.Save(tokens) }); err != nil {
+					return fmt.Errorf("save Boat session: %w", err)
+				}
+				cmd.Printf("Signed in to %s\n", l.provider)
+				return nil
+			}
+			return p.locked(ctx, func(s sessionState) error {
+				if s.ID != "" {
+					return fmt.Errorf("stop the lease first: nova providers stop %s", l.provider)
+				}
+				return b.Logout(ctx)
+			})
+		}})
+	}
 	for _, action := range []string{"status", "stop"} {
 		use, validate := action+" NAME", cobra.ExactArgs(1)
 		if action == "status" {

@@ -10,7 +10,55 @@ import (
 	"testing"
 
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/zalando/go-keyring"
 )
+
+func TestNativeBoatPolicy(t *testing.T) {
+	keyring.MockInit()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "nova")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(extra string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "policy.toml"), []byte("[providers.cloud]\nboat_client_id='boatapp_test'\n"+extra), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "config.toml")
+	for _, invalid := range []string{"", "idle_timeout='750h'", "idle_timeout='2h'\ncheck=['/bin/true']"} {
+		write(invalid)
+		if _, err := run(path, "providers", "status", "cloud"); err == nil {
+			t.Fatalf("accepted invalid Boat policy: %s", invalid)
+		}
+	}
+	write("idle_timeout='2h'")
+	if _, err := run(path, "providers", "logout", "cloud"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := lease{policy: c.Policy, provider: "cloud"}
+	err = l.run(t.Context(), &bytes.Buffer{}, func(config.Builder) error {
+		t.Fatal("dispatched while signed out")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "nova providers login cloud") {
+		t.Fatal(err)
+	}
+	if output, err := run(path, "providers", "status", "cloud"); err != nil || !strings.Contains(output, "no active lease") {
+		t.Fatal("failed creation left stale lease", output, err)
+	}
+}
 
 func TestLeaseLifecycle(t *testing.T) {
 	for _, tc := range []struct {

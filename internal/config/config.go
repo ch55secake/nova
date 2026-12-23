@@ -67,20 +67,27 @@ func (s Storage) Validate() error {
 }
 
 type Provider struct {
-	Create      []string `toml:"create"`
-	Destroy     []string `toml:"destroy"`
-	Check       []string `toml:"check,omitempty"`
-	Renew       []string `toml:"renew,omitempty"`
-	IdleTimeout string   `toml:"idle_timeout,omitempty"`
+	BoatClientID string   `toml:"boat_client_id,omitempty"`
+	Create       []string `toml:"create"`
+	Destroy      []string `toml:"destroy"`
+	Check        []string `toml:"check,omitempty"`
+	Renew        []string `toml:"renew,omitempty"`
+	IdleTimeout  string   `toml:"idle_timeout,omitempty"`
 }
 
 func (p Provider) Lifetime() (time.Duration, error) {
-	if p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
+	if p.BoatClientID == "" && p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
 		return 0, nil
 	}
 	ttl, err := time.ParseDuration(p.IdleTimeout)
 	if err != nil || ttl < time.Minute || ttl%time.Second != 0 {
 		return 0, fmt.Errorf("idle_timeout must be a whole number of seconds, at least 1m")
+	}
+	if p.BoatClientID != "" {
+		if !alias.MatchString(p.BoatClientID) || ttl > 30*24*time.Hour || len(p.Create)+len(p.Destroy)+len(p.Check)+len(p.Renew) != 0 {
+			return 0, fmt.Errorf("native Boat providers require a valid public client ID, idle_timeout at most 30 days and no command hooks")
+		}
+		return ttl, nil
 	}
 	if len(p.Check) == 0 || !filepath.IsAbs(p.Check[0]) || len(p.Renew) == 0 || !filepath.IsAbs(p.Renew[0]) {
 		return 0, fmt.Errorf("idle_timeout requires absolute check and renew commands")
@@ -140,7 +147,10 @@ func (p Policy) validate() error {
 		}
 	}
 	for name, provider := range p.Providers {
-		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
+		if !alias.MatchString(name) {
+			return fmt.Errorf("invalid provider name %q", name)
+		}
+		if provider.BoatClientID == "" && (len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0])) {
 			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
 		}
 		if _, err := provider.Lifetime(); err != nil {
