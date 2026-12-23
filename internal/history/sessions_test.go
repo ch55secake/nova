@@ -14,8 +14,13 @@ import (
 func TestSessionIdentity(t *testing.T) {
 	t.Setenv("OPENCODE_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	if SessionID() != "" {
 		t.Fatal("assigned a session to an ordinary CLI")
+	}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "private-value")
+	if id := SessionID(); !strings.HasPrefix(id, "antigravity:") || strings.Contains(id, "private-value") {
+		t.Fatalf("unexpected fingerprint %q", id)
 	}
 	t.Setenv("CODEX_THREAD_ID", "private-value")
 	codex := SessionID()

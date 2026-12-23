@@ -39,8 +39,9 @@ nova routing enable      # optional: opt in all linked worktrees
 ```
 
 Nova adds one source line to `${ZDOTDIR:-$HOME}/.zshenv`. New non-interactive
-Zsh command shells with `OPENCODE_SESSION_ID` or `CODEX_THREAD_ID` use Nova
-shims in opted-in worktrees. Interactive shells keep normal tool lookup.
+Zsh command shells with `OPENCODE_SESSION_ID`, `CODEX_THREAD_ID` or
+`ANTIGRAVITY_CONVERSATION_ID` use Nova shims in opted-in worktrees.
+Interactive shells keep normal tool lookup.
 The hook follows `cd`; inherited shims check the command's working directory
 again. Rerun `nova integrate agents` after moving or upgrading the executable.
 `nova integrate remove` removes the hook and shims, leaving routing preferences

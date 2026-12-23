@@ -14,6 +14,7 @@ func TestBuildOrigin(t *testing.T) {
 	t.Setenv("CI", "")
 	t.Setenv("OPENCODE_SESSION_ID", "")
 	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	if buildOrigin(true) != "manual" || buildOrigin(false) != "unknown" {
 		t.Fatal("terminal attribution")
 	}

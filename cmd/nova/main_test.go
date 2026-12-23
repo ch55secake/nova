@@ -48,6 +48,7 @@ func TestAgentShell(t *testing.T) {
 	t.Setenv("NOVA_TEST_AGENT", "1")
 	t.Setenv("OPENCODE_SESSION_ID", "test")
 	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("__NIX_DARWIN_SET_ENVIRONMENT_DONE", "1")
 	if _, err := agent.Integrate("agents", ""); err != nil {
 		t.Fatal(err)
@@ -95,4 +96,8 @@ func TestAgentShell(t *testing.T) {
 	check("cargo test")
 	t.Setenv("CODEX_THREAD_ID", "thread")
 	check(`sh -c 'cargo check --message-format=json'`, "run", "--", "cargo", "check", "--message-format=json")
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "conversation")
+	check("nix develop -c make check", "run", "--compact", "--", "nix", "develop", "-c", "make", "check")
+	check("cd .. && cargo test")
 }
