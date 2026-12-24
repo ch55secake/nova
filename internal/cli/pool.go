@@ -287,7 +287,11 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 			}
 		}
 	}()
-	return execute(config.Builder{Host: s.Host, Routes: p.policy.Routes[s.Host]})
+	builder := config.Builder{Host: s.Host, Routes: p.policy.Routes[s.Host]}
+	if p.BoatClientID != "" {
+		builder.SSHConfig = p.boat().SSHConfig(s.ID)
+	}
+	return execute(builder)
 }
 
 func (p pool) manage(ctx context.Context, action string, out io.Writer) error {

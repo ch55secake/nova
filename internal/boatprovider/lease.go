@@ -29,12 +29,12 @@ func (p Provider) Run(ctx context.Context, action, name string) (string, error) 
 	}
 	l := lease{
 		client: boat.Client{Tokens: p, Transport: p.transport},
-		name:   name, dir: filepath.Join(p.Home, ".ssh", "nova-boat", name),
-		seconds: int(p.TTL / time.Second), connect: connect,
+		name:   name, dir: filepath.Dir(p.SSHConfig(name)),
+		seconds: int(p.TTL / time.Second), connect: p.connect,
 	}
 	err := l.run(ctx, action)
 	if e, ok := errors.AsType[*boat.HTTPError](err); ok && e.Status == http.StatusUnauthorized {
-		return "", fmt.Errorf("%w; run nova providers login %s", err, p.Name)
+		return "", fmt.Errorf("%w; run nova provider login %s", err, p.Name)
 	}
 	return name, err
 }

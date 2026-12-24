@@ -95,7 +95,7 @@ func TestLoginRefreshLogout(t *testing.T) {
 	if err := p.Logout(ctx); err != nil || !revoked || grants != 2 {
 		t.Fatal("revoke", err)
 	}
-	if _, err := p.AccessToken(ctx); err == nil || !strings.Contains(err.Error(), "nova providers login cloud") {
+	if _, err := p.AccessToken(ctx); err == nil || !strings.Contains(err.Error(), "nova provider login cloud") {
 		t.Fatal(err)
 	}
 }

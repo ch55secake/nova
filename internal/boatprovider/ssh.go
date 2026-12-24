@@ -41,10 +41,14 @@ func (l lease) network(ctx context.Context) (boat.NetworkPolicy, error) {
 	return boat.NetworkPolicy{Inbound: "boat-only", InboundAllow: []string{ip.String()}}, nil
 }
 
-func connect(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", name, "command -v git && command -v rsync")
+func (p Provider) SSHConfig(name string) string {
+	return filepath.Join(p.Home, ".ssh", "nova-boat", name, "config")
+}
+
+func (p Provider) connect(ctx context.Context, name string) error {
+	cmd := exec.CommandContext(ctx, "ssh", "-F", p.SSHConfig(name), "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", name, "command -v git && command -v rsync")
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("check Boat SSH, git and rsync (verify Include ~/.ssh/nova-boat/*/config): %w", err)
+		return fmt.Errorf("check Boat SSH, git and rsync: %w", err)
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ type SSH struct {
 	Storage        config.Storage
 	Requirements   workspace.Requirements
 	Host           string
+	SSHConfig      string
 	Routes         []string
 	Stderr         io.Writer
 }
@@ -42,7 +43,7 @@ func (s *SSH) Detect(ctx context.Context) (string, error) {
 	start := func(host string) {
 		go func() {
 			var diag bytes.Buffer
-			client := SSH{Host: host, Stderr: &diag}
+			client := SSH{Host: host, SSHConfig: s.SSHConfig, Stderr: &diag}
 			cmd := client.Command(ctx, "uname -sm")
 			cmd.WaitDelay = time.Second
 			out, err := cmd.Output()
@@ -82,7 +83,11 @@ func (s *SSH) Detect(ctx context.Context) (string, error) {
 }
 
 func (s SSH) Command(ctx context.Context, script string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", s.Host, script)
+	args := []string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"}
+	if s.SSHConfig != "" {
+		args = append(args, "-F", s.SSHConfig)
+	}
+	cmd := exec.CommandContext(ctx, "ssh", append(args, "--", s.Host, script)...)
 	cmd.Stderr = s.Stderr
 	return cmd
 }

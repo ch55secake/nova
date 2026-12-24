@@ -58,6 +58,11 @@ nova -b linux-builder uname -sm
 nova builders set mac-builder --fallback linux-builder
 nova --prefer linux-builder go test ./...
 
+# Sign in to Boat and run a build on a temporary sandbox
+nova provider login boat
+nova run --provision boat -- go test ./...
+nova provider stop boat
+
 # Pass flags through to Cargo and its test runner
 nova cargo test --release -- --nocapture
 

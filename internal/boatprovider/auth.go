@@ -152,7 +152,7 @@ func (p Provider) AccessToken(ctx context.Context) (string, error) {
 		err = checkScopes(tokens)
 	}
 	if err != nil {
-		return "", fmt.Errorf("%w; run nova providers login %s", err, p.Name)
+		return "", fmt.Errorf("%w; run nova provider login %s", err, p.Name)
 	}
 	return tokens.AccessToken, nil
 }

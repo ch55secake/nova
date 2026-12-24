@@ -75,6 +75,16 @@ type Provider struct {
 	IdleTimeout  string   `toml:"idle_timeout,omitempty"`
 }
 
+// Nova's public PKCE client, registered with http://localhost/callback.
+const BoatClientID = "boatapp_xcwPL8xJWmMAhycNNNRoAKHB"
+
+func NativeBoat(idle string) Provider {
+	if idle == "" {
+		idle = "2h"
+	}
+	return Provider{BoatClientID: BoatClientID, IdleTimeout: idle}
+}
+
 func (p Provider) Lifetime() (time.Duration, error) {
 	if p.BoatClientID == "" && p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
 		return 0, nil
@@ -96,11 +106,12 @@ func (p Provider) Lifetime() (time.Duration, error) {
 }
 
 type Builder struct {
-	Storage  Storage  `toml:"-"`
-	Routes   []string `toml:"-"`
-	Host     string   `toml:"host"`
-	MaxJobs  *int     `toml:"max_jobs,omitempty"`
-	Fallback string   `toml:"fallback,omitempty"`
+	SSHConfig string   `toml:"-"`
+	Storage   Storage  `toml:"-"`
+	Routes    []string `toml:"-"`
+	Host      string   `toml:"host"`
+	MaxJobs   *int     `toml:"max_jobs,omitempty"`
+	Fallback  string   `toml:"fallback,omitempty"`
 }
 
 // An omitted limit asks the builder to size itself at admission time.
@@ -224,6 +235,12 @@ func Load(path string) (Config, error) {
 	policy := filepath.Join(dir, "nova", "policy.toml")
 	if err := decode(policy, &c.Policy); err != nil {
 		return c, err
+	}
+	if c.Policy.Providers == nil {
+		c.Policy.Providers = make(map[string]Provider)
+	}
+	if b := c.Policy.Providers["boat"]; b.BoatClientID == "" && len(b.Create)+len(b.Destroy)+len(b.Check)+len(b.Renew) == 0 {
+		c.Policy.Providers["boat"] = NativeBoat(b.IdleTimeout)
 	}
 	if err := decode(path, &c); err != nil {
 		return c, err

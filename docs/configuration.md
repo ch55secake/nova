@@ -367,28 +367,16 @@ measurements check permanent timing accuracy, not VM performance.
 
 ### Boat
 
-Nova can manage Boat sandboxes directly with the [Go SDK](https://github.com/caelurium/boat-sdk-go).
-Register a [public OAuth app](https://docs.boat.dev/oauth-apps) without a
-secret, with redirect URI `http://localhost/callback`. Put its public client
-ID in your user `policy.toml`:
-
-```toml
-[providers.boat]
-boat_client_id = "boatapp_..."
-idle_timeout = "2h"
-```
-
-Put `Include ~/.ssh/nova-boat/*/config` before the first `Host` block in
-`~/.ssh/config`. Nova uses OpenSSH, pins the sandbox's host key through
-the authenticated API and uses api.ipify.org to restrict direct inbound
-access to your current public IPv4 address.
+Boat is built in. Run `nova provider login boat` and approve Nova in your
+browser. No Boat CLI, OAuth app registration or configuration edits are
+required. Login alone does not start a sandbox or enable autoscaling.
 
 ```sh
-nova providers login boat
+nova provider login boat
 nova run --provision boat -- go test ./...
-nova providers status boat
-nova providers stop boat
-nova providers logout boat
+nova provider status boat
+nova provider stop boat
+nova provider logout boat
 ```
 
 Login opens a browser and listens on a temporary loopback port. Grant
@@ -400,10 +388,17 @@ Stop the lease before switching accounts or revoking access. Provisioning
 can incur charges; automatic overflow still requires the autoscaling policy
 above with `provider = "boat"`.
 
-To migrate from the [Python adapter](../contrib/providers/boat.py), stop
-its lease first, then replace the `create`, `check`, `renew` and `destroy`
-arrays with `boat_client_id` and sign in through Nova. The native provider
-doesn't use the Boat CLI session.
+Nova passes a per-lease configuration to OpenSSH, Git and rsync. It pins
+the host key through the authenticated API and uses api.ipify.org to
+restrict inbound access to your public IPv4 address. The default idle
+timeout is two hours. Override `idle_timeout` under `[providers.boat]`
+in user policy if needed.
+
+If you already use the [Python adapter](../contrib/providers/boat.py),
+successful login switches `boat` to the native provider, preserving the
+configured idle timeout and autoscaling settings. Nova records the choice
+under `~/.nova/providers/boat/` without rewriting managed policy. Logout
+does not silently switch back to the old CLI account.
 
 ## Parallel builds
 
