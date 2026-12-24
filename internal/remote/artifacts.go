@@ -69,7 +69,7 @@ func (s SSH) retrieveInto(ctx context.Context, run *build.Run, source string, pa
 	// The project is the staging directory's parent. Reuse unchanged local
 	// files by checksum rather than downloading a warm build again.
 	cmd := exec.CommandContext(ctx, "rsync", "-rltpc", "--stats", "--link-dest=..", "--from0", "--files-from=-",
-		"-e", transferSSH, s.Host+":"+source+"/", stage+"/")
+		"-e", s.rsyncSSH(), s.Host+":"+source+"/", stage+"/")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	cmd.Stderr = s.Stderr
 	if err := transfer(cmd, &run.Download); err != nil {

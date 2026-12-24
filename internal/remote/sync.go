@@ -14,6 +14,15 @@ import (
 
 const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
 
+func (s SSH) transferCommand(escapedQuote string) string {
+	if s.SSHConfig == "" {
+		return transferSSH
+	}
+	return transferSSH + " -F '" + strings.ReplaceAll(s.SSHConfig, "'", escapedQuote) + "'"
+}
+
+func (s SSH) rsyncSSH() string { return s.transferCommand("''") }
+
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
 	if err := s.enc.Encode(worker.Prepare{Files: req.Source.Files, Index: req.Source.Index}); err != nil {
@@ -44,7 +53,8 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 		git := exec.CommandContext(ctx, "git", "push", "--quiet", "--no-verify", "--no-signed",
 			"--no-follow-tags", "--recurse-submodules=no", dest+".git", "+"+req.Source.Head+":refs/nova/source")
 		git.Dir = run.Root
-		git.Env = append(os.Environ(), "GIT_SSH_COMMAND="+transferSSH)
+		// Git uses the shell, whereas rsync's -e parser doubles literal quotes.
+		git.Env = append(os.Environ(), "GIT_SSH_COMMAND="+s.transferCommand(`'\''`))
 		git.Stderr = s.Stderr
 		if err := git.Run(); err != nil {
 			return fmt.Errorf("transfer Git objects to %s: %w", s.Host, err)
@@ -59,7 +69,7 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	// on dangling targets. Pass relative paths directly in bounded batches.
 	// -c catches same-size edits within one timestamp tick.
 	for files := req.Source.Files; len(files) > 0; {
-		args := []string{"-lptcR", "--stats", "-e", transferSSH}
+		args := []string{"-lptcR", "--stats", "-e", s.rsyncSSH()}
 		// Only private snapshots can contain verified directory outputs.
 		// Never recurse into a live checkout and bypass its exclusions.
 		if req.Source.Snapshot != "" {

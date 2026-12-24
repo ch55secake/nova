@@ -125,6 +125,12 @@ func TestExecution(t *testing.T) {
 	})
 
 	t.Run("working tree", func(t *testing.T) {
+		client := client
+		client.SSHConfig = filepath.Join(t.TempDir(), "lease config")
+		t.Setenv("NOVA_TEST_SSH_CONFIG", client.SSHConfig)
+		if _, err := client.Detect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		testWorkingTree(t, client, d)
 	})
 	t.Run("overlapping builds", func(t *testing.T) {

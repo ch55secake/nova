@@ -9,8 +9,123 @@ import (
 	"strings"
 	"testing"
 
+	boat "github.com/caelurium/boat-sdk-go"
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/zalando/go-keyring"
 )
+
+func TestBuiltinBoatLogin(t *testing.T) {
+	keyring.MockInit()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "nova")
+	path := filepath.Join(dir, "config.toml")
+	if out, err := run(path, "provider", "status", "boat"); err != nil || !strings.Contains(out, "no active lease") {
+		t.Fatal(out, err)
+	}
+	load := func() pool {
+		t.Helper()
+		c, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := lease{policy: c.Policy, provider: "boat"}
+		h, err := l.hooks(&bytes.Buffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.pool(h)
+	}
+	native := load()
+	if native.BoatClientID == "" || native.IdleTimeout != "2h" {
+		t.Fatal("missing built-in provider")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `[providers.boat]
+idle_timeout = "1h"
+create = ["/bin/false"]
+check = ["/bin/false"]
+renew = ["/bin/false"]
+destroy = ["/bin/false"]
+`
+	policy := filepath.Join(dir, "policy.toml")
+	if err := os.WriteFile(policy, []byte(legacy), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if load().BoatClientID != "" {
+		t.Fatal("replaced hooks before login")
+	}
+	cmd := New("test")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd.SetArgs([]string{"--config", path, "provider", "login", "boat"})
+	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) || load().BoatClientID != "" {
+		t.Fatalf("cancelled login: %v", err)
+	}
+	if err := native.saveLogin(t.Context(), boat.Tokens{RefreshToken: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := load(); p.BoatClientID != native.BoatClientID || p.IdleTimeout != "1h" || len(p.Create) > 0 {
+		t.Fatal("did not switch to native Boat")
+	}
+	if data, err := os.ReadFile(policy); err != nil || string(data) != legacy {
+		t.Fatal("modified user policy", err)
+	}
+}
+
+func TestNativeBoatPolicy(t *testing.T) {
+	keyring.MockInit()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "nova")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(extra string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "policy.toml"), []byte("[providers.cloud]\nboat_client_id='boatapp_test'\n"+extra), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "config.toml")
+	for _, invalid := range []string{"", "idle_timeout='750h'", "idle_timeout='2h'\ncheck=['/bin/true']"} {
+		write(invalid)
+		if _, err := run(path, "providers", "status", "cloud"); err == nil {
+			t.Fatalf("accepted invalid Boat policy: %s", invalid)
+		}
+	}
+	write("idle_timeout='2h'")
+	if _, err := run(path, "providers", "logout", "cloud"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := lease{policy: c.Policy, provider: "cloud"}
+	err = l.run(t.Context(), &bytes.Buffer{}, func(config.Builder) error {
+		t.Fatal("dispatched while signed out")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "nova provider login cloud") {
+		t.Fatal(err)
+	}
+	if output, err := run(path, "providers", "status", "cloud"); err != nil || !strings.Contains(output, "no active lease") {
+		t.Fatal("failed creation left stale lease", output, err)
+	}
+}
 
 func TestLeaseLifecycle(t *testing.T) {
 	for _, tc := range []struct {

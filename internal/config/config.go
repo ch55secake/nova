@@ -67,20 +67,37 @@ func (s Storage) Validate() error {
 }
 
 type Provider struct {
-	Create      []string `toml:"create"`
-	Destroy     []string `toml:"destroy"`
-	Check       []string `toml:"check,omitempty"`
-	Renew       []string `toml:"renew,omitempty"`
-	IdleTimeout string   `toml:"idle_timeout,omitempty"`
+	BoatClientID string   `toml:"boat_client_id,omitempty"`
+	Create       []string `toml:"create"`
+	Destroy      []string `toml:"destroy"`
+	Check        []string `toml:"check,omitempty"`
+	Renew        []string `toml:"renew,omitempty"`
+	IdleTimeout  string   `toml:"idle_timeout,omitempty"`
+}
+
+// Nova's public PKCE client, registered with http://localhost/callback.
+const BoatClientID = "boatapp_xcwPL8xJWmMAhycNNNRoAKHB"
+
+func NativeBoat(idle string) Provider {
+	if idle == "" {
+		idle = "2h"
+	}
+	return Provider{BoatClientID: BoatClientID, IdleTimeout: idle}
 }
 
 func (p Provider) Lifetime() (time.Duration, error) {
-	if p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
+	if p.BoatClientID == "" && p.IdleTimeout == "" && len(p.Check) == 0 && len(p.Renew) == 0 {
 		return 0, nil
 	}
 	ttl, err := time.ParseDuration(p.IdleTimeout)
 	if err != nil || ttl < time.Minute || ttl%time.Second != 0 {
 		return 0, fmt.Errorf("idle_timeout must be a whole number of seconds, at least 1m")
+	}
+	if p.BoatClientID != "" {
+		if !alias.MatchString(p.BoatClientID) || ttl > 30*24*time.Hour || len(p.Create)+len(p.Destroy)+len(p.Check)+len(p.Renew) != 0 {
+			return 0, fmt.Errorf("native Boat providers require a valid public client ID, idle_timeout at most 30 days and no command hooks")
+		}
+		return ttl, nil
 	}
 	if len(p.Check) == 0 || !filepath.IsAbs(p.Check[0]) || len(p.Renew) == 0 || !filepath.IsAbs(p.Renew[0]) {
 		return 0, fmt.Errorf("idle_timeout requires absolute check and renew commands")
@@ -89,11 +106,12 @@ func (p Provider) Lifetime() (time.Duration, error) {
 }
 
 type Builder struct {
-	Storage  Storage  `toml:"-"`
-	Routes   []string `toml:"-"`
-	Host     string   `toml:"host"`
-	MaxJobs  *int     `toml:"max_jobs,omitempty"`
-	Fallback string   `toml:"fallback,omitempty"`
+	SSHConfig string   `toml:"-"`
+	Storage   Storage  `toml:"-"`
+	Routes    []string `toml:"-"`
+	Host      string   `toml:"host"`
+	MaxJobs   *int     `toml:"max_jobs,omitempty"`
+	Fallback  string   `toml:"fallback,omitempty"`
 }
 
 // An omitted limit asks the builder to size itself at admission time.
@@ -140,7 +158,10 @@ func (p Policy) validate() error {
 		}
 	}
 	for name, provider := range p.Providers {
-		if !alias.MatchString(name) || len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0]) {
+		if !alias.MatchString(name) {
+			return fmt.Errorf("invalid provider name %q", name)
+		}
+		if provider.BoatClientID == "" && (len(provider.Create) == 0 || len(provider.Destroy) == 0 || !filepath.IsAbs(provider.Create[0]) || !filepath.IsAbs(provider.Destroy[0])) {
 			return fmt.Errorf("provider %q requires a valid name and absolute create and destroy commands", name)
 		}
 		if _, err := provider.Lifetime(); err != nil {
@@ -214,6 +235,12 @@ func Load(path string) (Config, error) {
 	policy := filepath.Join(dir, "nova", "policy.toml")
 	if err := decode(policy, &c.Policy); err != nil {
 		return c, err
+	}
+	if c.Policy.Providers == nil {
+		c.Policy.Providers = make(map[string]Provider)
+	}
+	if b := c.Policy.Providers["boat"]; b.BoatClientID == "" && len(b.Create)+len(b.Destroy)+len(b.Check)+len(b.Renew) == 0 {
+		c.Policy.Providers["boat"] = NativeBoat(b.IdleTimeout)
 	}
 	if err := decode(path, &c); err != nil {
 		return c, err
