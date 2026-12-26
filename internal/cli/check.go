@@ -56,10 +56,14 @@ func planCheck(cmd *cobra.Command, p *workspace.Project, g *graphPlan, resolve r
 			defer func() { _ = store.Close() }()
 			s, ns, e1 := store.CheckTiming(cmd.Context(), pick.key, true)
 			p, np, e2 := store.CheckTiming(cmd.Context(), pick.key, false)
-			if e1 == nil && e2 == nil {
-				pick.serial = chooseSerial(s, p, ns, np)
+			cooling, e3 := store.CheckCoolingDown(cmd.Context(), pick.key)
+			if e1 == nil && e2 == nil && e3 == nil {
+				pick.serial = cooling || chooseSerial(s, p, ns, np)
 				if show, _ := cmd.Flags().GetBool("timings"); show {
 					cmd.PrintErrf("check history: serial %s (n=%d), parallel %s (n=%d)\n", duration(s), ns, duration(p), np)
+					if cooling {
+						cmd.PrintErrln("check: using serial after a recent parallel failure")
+					}
 				}
 			}
 		}
@@ -76,11 +80,15 @@ func (p checkChoice) finish(cmd *cobra.Command, err error) {
 		}
 		cmd.PrintErrf("check: %s, elapsed %s\n", mode, duration(elapsed))
 	}
-	if err != nil || cmd.Context().Err() != nil || p.key == "" {
+	if cmd.Context().Err() != nil || p.key == "" {
 		return
 	}
-	if store, err := history.Open(); err == nil {
+	if store, openErr := history.Open(); openErr == nil {
 		defer func() { _ = store.Close() }()
-		_ = store.RecordCheck(p.key, p.serial, elapsed)
+		if err == nil {
+			_ = store.RecordCheck(p.key, p.serial, elapsed)
+		} else if !p.serial {
+			_ = store.RecordGraphFailure(p.key)
+		}
 	}
 }

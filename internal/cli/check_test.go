@@ -51,6 +51,17 @@ func TestAdaptiveCheck(t *testing.T) {
 	if pick().serial {
 		t.Fatal("ignored repeated graph wins")
 	}
+	failed := pick()
+	failed.finish(cmd, ExitCode(2))
+	if !pick().serial {
+		t.Fatal("selected a recently failed split")
+	}
+	if err := store.RecordCheck(failed.key, false, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if pick().serial {
+		t.Fatal("ignored successful explicit split")
+	}
 	g.Tasks[0].Argv[1] = "lint"
 	if !pick().serial || !chooseSerial(time.Second, 950*time.Millisecond, 4, 5) {
 		t.Fatal("stale plan or insufficient improvement")
