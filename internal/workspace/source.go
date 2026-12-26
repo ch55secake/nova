@@ -27,9 +27,10 @@ type Manifest struct {
 	Git        bool     `json:"git"`
 	Head       string   `json:"head,omitempty"`
 	Sccache    bool     `json:"sccache,omitempty"`
-	Files      []string `json:"-"` // sent only after choosing a builder
-	Index      *string  `json:"-"` // nil uses HEAD; empty means an empty index
-	Blobs      []string `json:"-"` // staged objects absent from the HEAD transfer
+	CargoSeed  string   `json:"cargo_seed,omitempty"` // opaque scope shared by linked worktrees
+	Files      []string `json:"-"`                    // sent only after choosing a builder
+	Index      *string  `json:"-"`                    // nil uses HEAD; empty means an empty index
+	Blobs      []string `json:"-"`                    // staged objects absent from the HEAD transfer
 }
 
 func (m Manifest) Path() string {
@@ -74,8 +75,11 @@ type Project struct {
 	Branch         string   `toml:"-"`
 	Dirty          bool     `toml:"-"`
 	Sync           struct{ Exclude []string }
-	Cache          struct{ Sccache bool }
-	Artifacts      []struct {
+	Cache          struct {
+		Sccache   bool
+		CargoSeed bool `toml:"cargo_seed"`
+	}
+	Artifacts []struct {
 		Command []string
 		Paths   []string
 	}
@@ -178,6 +182,23 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 	m.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 	m.Files, err = files(ctx, root, listed, project.Sync.Exclude)
 	return project, err
+}
+
+// CargoSeedScope identifies linked worktrees on this client, independently of
+// their workspace IDs. Nested projects may have unrelated target directories.
+func (p *Project) CargoSeedScope() string {
+	if p.RepositoryID == "" || p.Source.Head == "" {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(p.Root, ".git")); err != nil {
+		return ""
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	group := fmt.Sprintf("%s\x00%d\x00%s", host, os.Getuid(), p.RepositoryID)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(group)))
 }
 
 func projectRoot(cwd string) (string, bool, error) {

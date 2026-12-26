@@ -36,7 +36,7 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	// Run flags represent an explicit invocation, bypassing the agent's
 	// classifier, output defaults and rustc artifact inference.
 	explicit, _ := cmd.Flags().GetBool("run")
-	for _, name := range []string{"builder", "prefer", "provision", "platform", "requires", "compact", "sccache", "artifact-cache", "artifact", "no-artifacts"} {
+	for _, name := range []string{"builder", "prefer", "provision", "platform", "requires", "compact", "sccache", "cargo-seed", "artifact-cache", "artifact", "no-artifacts"} {
 		explicit = explicit || cmd.Flags().Changed(name)
 	}
 	input := args
@@ -101,6 +101,9 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	}
 	if useSccache(cmd, project) {
 		d.field("Rust cache", "sccache requested")
+	}
+	if opts.useCargoSeed(cmd, project) {
+		d.field("Cargo seed", "copy-on-write requested for a new target on a compatible builder")
 	}
 	d.field("Platform", cmp.Or(req.Platform, "any supported"))
 	d.field("Required tools", cmp.Or(strings.Join(req.Tools, ", "), "none configured"))
