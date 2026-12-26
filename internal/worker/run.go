@@ -312,7 +312,15 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 		return holdOutputs(ctx, send, result)
 	}
 	seed := cargoSeedKey(ctx, root, req)
-	if seed != "" && seedCargo(ctx, root, seed, req.Storage.FreeGiB) {
+	seeded := false
+	if seed != "" {
+		if req.Source.Graph != nil {
+			seeded = graphSeed(ctx, root, seed, req.Storage.FreeGiB, false)
+		} else {
+			seeded = seedCargo(ctx, root, seed, req.Storage.FreeGiB)
+		}
+	}
+	if seeded {
 		if err := send(Event{Type: "diagnostic", Data: []byte("nova: seeded Cargo cache using copy-on-write\n")}); err != nil {
 			return err
 		}
@@ -334,7 +342,11 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 	}
 	// Cargo can update the lockfile during the command.
 	if seed != "" && ctx.Err() == nil && cargoSeedKey(ctx, root, req) == seed {
-		markCargoSeed(root, seed)
+		if req.Source.Graph != nil {
+			graphSeed(ctx, root, seed, req.Storage.FreeGiB, true)
+		} else {
+			markCargoSeed(root, seed)
+		}
 	}
 	if len(req.Artifacts) == 0 {
 		return send(result)

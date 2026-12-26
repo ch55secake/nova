@@ -14,6 +14,7 @@ import (
 )
 
 type graphTask struct {
+	Cache           string
 	ID              string
 	Argv            []string
 	Dir             string
@@ -48,6 +49,9 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 	validID := regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
+		if t.Cache != "" && t.Cache != "cargo" {
+			return nil, fmt.Errorf("task %s: unsupported compiler cache %q", t.ID, t.Cache)
+		}
 		if _, ok := ids[t.ID]; ok || !validID.MatchString(t.ID) {
 			return nil, fmt.Errorf("invalid or duplicate task ID %q", t.ID)
 		}

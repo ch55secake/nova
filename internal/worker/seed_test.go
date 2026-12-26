@@ -169,6 +169,26 @@ source = "git+example"
 	if !seeded || seedCargo(t.Context(), root, key, 0) {
 		t.Fatal("expected to seed a fresh target exactly once")
 	}
+	t.Run("private graph cache", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		fresh := t.TempDir()
+		data, err := os.ReadFile(filepath.Join(donor, "Cargo.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(fresh, "Cargo.lock"), string(data))
+		if !graphSeed(t.Context(), donor, key, 0, true) || graphSeed(t.Context(), fresh, id, 0, false) || !graphSeed(t.Context(), fresh, key, 0, false) {
+			t.Fatal("expected a hit only for the matching graph key")
+		}
+		if data, err := os.ReadFile(filepath.Join(fresh, "target/debug", lib)); err != nil || string(data) != "cached" {
+			t.Fatalf("missing library %q: %v", data, err)
+		}
+		for _, name := range skip {
+			if _, err := os.Lstat(filepath.Join(fresh, "target/debug", name)); !os.IsNotExist(err) {
+				t.Errorf("unexpected cache file %q", name)
+			}
+		}
+	})
 	dst := filepath.Join(root, "target/debug")
 	for _, name := range []string{lib, fp, session + "dep-graph.bin", "incremental/local-x/s-abc-def.lock"} {
 		if _, err := os.Stat(filepath.Join(dst, name)); err != nil {
