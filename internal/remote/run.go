@@ -64,7 +64,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	}
 	overflow := s.Overflow
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := s.Deploy(deployCtx)
+	d, err := s.deployCommand(deployCtx, run.Argv)
 	cancel()
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
 		run.Admissions = append(run.Admissions, build.Admission{Builder: run.Builder, Status: string(worker.Unavailable)})
@@ -73,7 +73,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 		s.Overflow = overflow
 		deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		d, err = s.Deploy(deployCtx)
+		d, err = s.deployCommand(deployCtx, run.Argv)
 		run.Builder = fallback.Name
 		req.Fallback, req.MaxJobs = true, fallback.MaxJobs
 		fallback = nil

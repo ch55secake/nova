@@ -22,6 +22,8 @@ import (
 
 type SSH struct {
 	Light          build.WorkspaceHint
+	NativeBoat     bool
+	boatNix        bool
 	admission      *build.Admission
 	VerifyArtifact func(*os.Root, string) error
 	Shared         *config.SharedCache
@@ -131,6 +133,9 @@ func (s SSH) sshArgs() []string {
 }
 
 func (s SSH) Command(ctx context.Context, script string) *exec.Cmd {
+	if s.boatNix {
+		script = nixEnvironment + script
+	}
 	args := s.sshArgs()
 	cmd := exec.CommandContext(ctx, "ssh", append(args, "--", s.Host, script)...)
 	cmd.Stderr = s.Stderr
