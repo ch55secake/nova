@@ -138,6 +138,20 @@ floor or missing a required tool still left the check waiting for the
 primary. These timings include the retry interval changes as well as
 ordering; the overtake count isolates fairness.
 
+### Measuring early overflow
+
+`BenchmarkOverflowTrigger` seeds three successful cold starts and three
+permanent waits for one command. Synthetic history models 4 s startup,
+30 s queueing and 11 s for sync and execution. With one required waiter
+and a 3 s pressure threshold, the median time to complete a mock provider
+handoff dropped from 3.032 s to 1.029 s across three runs on one Apple M4.
+This measures the trigger and local hooks, not the performance or cost of
+a live VM. Run with:
+
+```sh
+go test ./internal/cli -run '^$' -bench '^BenchmarkOverflowTrigger$' -benchtime=1x -count=3
+```
+
 ## Worktrees and caches
 
 Key persistent workspaces by client identity, repository and canonical local
