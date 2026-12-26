@@ -508,6 +508,16 @@ or retry failed builds.
 nova builders set mac-builder --fallback=''    # disable only mac-builder → linux-builder
 ```
 
+### SSH reuse
+
+For registered builders Nova asks OpenSSH to reuse authenticated connections
+for worker, Git and rsync sessions, including subsequent runs within 30
+seconds of idle time. The control socket is private to your account, route
+alias and OpenSSH connection identity under `~/.nova/ssh`. No SSH config
+edits are required. Set `NOVA_SSH_MULTIPLEX=0` to use your SSH settings
+instead. Nova also uses the existing settings for provider leases and when
+the socket directory is unavailable, too long or not private.
+
 ### Workspace affinity
 
 For an ordinary command, the primary still starts immediately when available.

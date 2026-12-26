@@ -51,7 +51,7 @@ func BenchmarkIncremental(b *testing.B) {
 				data[size/2+13] ^= 1
 				write(path, data)
 				start := time.Now()
-				args := []string{"-lptcR", "--stats", "-e", transferSSH}
+				args := []string{"-lptcR", "--stats", "-e", client.rsyncSSH()}
 				var chunks []string
 				if chunked {
 					p := read(path)
