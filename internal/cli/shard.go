@@ -195,13 +195,15 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 		return showShardPlan(cmd, p.Root, baseline(g, candidates))
 	}
 	var mu sync.Mutex
+	var batch remote.Batch
+	defer batch.Close()
 	results := runBatch(cmd, p, c.Policy, g, candidates, func(i int, h shardHost) shardResult {
 		child := &cobra.Command{}
 		child.SetContext(cmd.Context())
 		child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
 		child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
 		var result shardResult
-		opts := runOptions{snapshot: p, result: &result.run, noArtifacts: true}
+		opts := runOptions{batch: &batch, snapshot: p, result: &result.run, noArtifacts: true}
 		result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
 		return result
 	})

@@ -77,6 +77,32 @@ also terminate outstanding work on control-channel loss and reap children
 before releasing locks. Closing the local SSH process alone is insufficient.
 The worker exits after the invocation; it needs no listening port or daemon.
 
+### Persistent batch workers
+
+Within one `graph`, `shard` or `bisect` invocation, sequential tasks can
+reuse an idle primary worker and its SSH connection. Concurrent tasks use
+separate workers. Reuse requires the same builder registration, route list
+and platform constraint. The worker checks required executables on each
+request, competes for a slot and workspace again, and starts a new child
+process. Idle workers hold no reservations. Closing the batch closes all
+its SSH streams. Artifact retrieval, overflow and speculative fallbacks
+use dedicated connections.
+
+If a reused connection fails before its first offer, Nova can reconnect:
+the worker hasn't received the file inventory or permission to start.
+Once execution could have begun Nova never retries the command.
+
+`BenchmarkBatchWorkers` runs ten sequential `true` commands against a
+warm worker installation with loopback SSH and no input files. Median
+time per batch across three runs on an Apple M4 was 254 ms for separate
+workers and 39 ms with reuse. This isolates startup from network and
+source transfer costs.
+
+```sh
+make workers
+go test ./internal/remote -run '^$' -bench '^BenchmarkBatchWorkers$' -benchtime=3x -count=3
+```
+
 ## Builder admission
 
 Workers on the same account lock `~/.nova/slots` for one admission decision

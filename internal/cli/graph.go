@@ -71,6 +71,8 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			hosts[t.group] = cache[key]
 		}
 		var mu sync.Mutex
+		var batch remote.Batch
+		defer batch.Close()
 		results := runBatch(cmd, p, c.Policy, g, hosts, func(i int, h shardHost) shardResult {
 			task := g.Tasks[i]
 			project := g.project(p, task)
@@ -79,7 +81,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
 			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
 			var result shardResult
-			opts := runOptions{snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
+			opts := runOptions{batch: &batch, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
 			h.builder.Fallback = ""
 			result.err = opts.runCommand(child, h.name, h.builder, config.Builder{}, task.Argv)
 			return result

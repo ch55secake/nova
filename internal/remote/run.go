@@ -30,12 +30,23 @@ type Streams struct {
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
 func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams, fallback *Fallback) (int, error) {
+	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
+	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
+	if len(outputs) != 0 || s.SSHConfig != "" || s.Overflow != nil {
+		s.Batch = nil
+	}
+	if s.Batch != nil {
+		if err := ValidateRequirements(s.Requirements); err != nil {
+			return 0, err
+		}
+		if s.borrow() {
+			return s.schedule(ctx, Deployment{Platform: s.reuse.platform, Reused: true}, req, run, streams, fallback)
+		}
+	}
 	overflow := s.Overflow
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	d, err := s.Deploy(deployCtx)
 	cancel()
-	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
-	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
 		run.Admissions = append(run.Admissions, build.Admission{Builder: run.Builder, Status: string(worker.Unavailable)})
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
@@ -71,14 +82,20 @@ func (s SSH) authorizeShared(req *worker.Request) {
 func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run *build.Run, streams Streams, fallback *Fallback) (int, error) {
 	run.Platform = d.Platform
 	if err := run.Enter(build.Queued); err != nil {
+		if s.reuse != nil {
+			return 0, s.reuse.finish(err)
+		}
 		return 0, err
 	}
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
 	// streams may even share a single non-thread-safe writer in a caller.
-	var mu sync.Mutex
-	s.Stderr = lockedWriter{&mu, s.Stderr}
-	streams.Stdout = lockedWriter{&mu, streams.Stdout}
-	streams.Stderr = lockedWriter{&mu, streams.Stderr}
+	mu := new(sync.Mutex)
+	if s.Batch != nil {
+		mu = &s.Batch.writes
+	}
+	s.Stderr = lockedWriter{mu, s.Stderr}
+	streams.Stdout = lockedWriter{mu, streams.Stdout}
+	streams.Stderr = lockedWriter{mu, streams.Stderr}
 	// Give each connection its own record. Collect them only after the
 	// losing sessions and any in-flight provider callback have stopped.
 	var attempts []*build.Admission
@@ -147,14 +164,42 @@ type session struct {
 	enc      *json.Encoder
 	dec      *json.Decoder
 	cancel   context.CancelFunc
+	detach   func() bool
 }
 
 func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*session, error) {
 	req.Storage = s.Storage
+	if c := s.reuse; c != nil {
+		s.reuse = nil
+		c.SSH, c.req = s, req
+		c.offer, c.hint, c.wasBusy = "", build.WorkspaceHint{}, false
+		c.detach = context.AfterFunc(ctx, c.cancel)
+		chosen, err := c.request()
+		if err == nil || ctx.Err() != nil || errors.Is(err, errUnavailable) {
+			return chosen, err
+		}
+		// An idle SSH connection may have gone away. No inventory or
+		// start message has been sent, so a fresh reservation is safe.
+		s.restoreRoutes()
+		deployCtx, stop := context.WithTimeout(ctx, time.Minute)
+		fresh, err := s.Deploy(deployCtx)
+		stop()
+		if err != nil {
+			return nil, err
+		}
+		if fresh.Platform != d.Platform {
+			return nil, fmt.Errorf("%w: %s changed platform", errUnavailable, s.Host)
+		}
+		d = fresh
+	}
 	// Only the locally computed digest enters the shell. The workload is
 	// encoded on stdin, which stays open until cancellation or worker exit.
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := s.Command(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" run`)
+	mode := "run"
+	if s.Batch != nil {
+		mode = "batch"
+	}
+	cmd := s.Command(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" `+mode)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -178,8 +223,12 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 		SSH: s, platform: d.Platform, req: req, cmd: cmd, in: in, out: out,
 		enc: json.NewEncoder(in), dec: json.NewDecoder(out), cancel: cancel,
 	}
-	if err := c.enc.Encode(req); err != nil {
-		return nil, c.finish(fmt.Errorf("send request to %s: %w", s.Host, err))
+	return c.request()
+}
+
+func (c *session) request() (*session, error) {
+	if err := c.enc.Encode(c.req); err != nil {
+		return nil, c.finish(fmt.Errorf("send request to %s: %w", c.Host, err))
 	}
 	if err := c.readOffer(); err != nil {
 		return nil, c.finish(err)
@@ -210,6 +259,16 @@ func (s *session) run(ctx context.Context, run *build.Run, streams Streams) (int
 }
 
 func (s *session) finish(streamErr error) error {
+	if s.detach != nil {
+		if !s.detach() && streamErr == nil {
+			streamErr = context.Canceled
+		}
+		s.detach = nil
+	}
+	if streamErr == nil && s.Batch != nil {
+		s.Batch.put(s)
+		return nil
+	}
 	defer s.cancel()
 	if streamErr != nil {
 		s.cancel()
