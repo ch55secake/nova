@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
+	"github.com/ch55secake/nova/internal/delta"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
@@ -41,7 +42,8 @@ func lockDestination(ctx context.Context, root *os.Root) (*os.File, error) {
 	}
 }
 
-func (s SSH) retrieveInto(ctx context.Context, run *build.Run, source string, paths []string, dest string) error {
+func (s *session) retrieveInto(ctx context.Context, run *build.Run, dest string, file *delta.File) error {
+	paths := s.req.Artifacts
 	local, err := os.OpenRoot(dest)
 	if err != nil {
 		return fmt.Errorf("open artifact destination: %w", err)
@@ -59,27 +61,34 @@ func (s SSH) retrieveInto(ctx context.Context, run *build.Run, source string, pa
 	}
 
 	// Stage on the destination filesystem so interrupted transfers never
-	// truncate an existing binary. Only the workspace ID enters the SSH
-	// command; artifact names travel as a NUL-delimited list on stdin.
+	// truncate an existing binary.
 	stage, err := os.MkdirTemp(dest, ".nova-artifacts-")
 	if err != nil {
 		return fmt.Errorf("stage artifacts: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	// The project is the staging directory's parent. Reuse unchanged local
-	// files by checksum rather than downloading a warm build again.
-	cmd := exec.CommandContext(ctx, "rsync", "-rltpc", "--stats", "--link-dest=..", "--from0", "--files-from=-",
-		"-e", s.rsyncSSH(), s.Host+":"+source+"/", stage+"/")
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
-	cmd.Stderr = s.Stderr
-	if err := transfer(cmd, &run.Download); err != nil {
-		return fmt.Errorf("retrieve artifacts from %s: %w", s.Host, err)
-	}
 	tree, err := os.OpenRoot(stage)
 	if err != nil {
 		return fmt.Errorf("open staged artifacts: %w", err)
 	}
 	defer func() { _ = tree.Close() }()
+	if file != nil {
+		if len(paths) != 1 {
+			return fmt.Errorf("unexpected single-file transfer from %s", s.Host)
+		}
+		err = s.fetchFile(ctx, local, tree, paths[0], file, &run.Download)
+	} else {
+		// Only the workspace ID enters the SSH command. Reuse unchanged
+		// files from the parent of the staging directory by checksum.
+		cmd := exec.CommandContext(ctx, "rsync", "-rltpc", "--stats", "--link-dest=..", "--from0", "--files-from=-",
+			"-e", s.rsyncSSH(), s.Host+":"+s.req.Source.Path()+"/", stage+"/")
+		cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+		cmd.Stderr = s.Stderr
+		err = transfer(cmd, &run.Download)
+	}
+	if err != nil {
+		return fmt.Errorf("retrieve artifacts from %s: %w", s.Host, err)
+	}
 	sizes := make(map[string]int64, len(paths))
 	for _, path := range paths {
 		size, err := checkStaged(tree, path)

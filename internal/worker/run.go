@@ -48,6 +48,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	defer cancel()
 	selected := make(chan Prepare, 1)
 	synced := make(chan struct{})
+	fetch := make(chan []byte, 1)
 	go func() {
 		defer cancel()
 		var inventory Prepare
@@ -60,6 +61,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			return
 		}
 		close(synced)
+		if len(req.Artifacts) == 1 {
+			// An optional chunk request follows Start. EOF still cancels the
+			// command or releases a reservation held for rsync.
+			var want []byte
+			if err := dec.Decode(&want); err != nil {
+				return
+			}
+			fetch <- want
+		}
 		_, _ = io.Copy(io.Discard, in)
 	}()
 
@@ -131,10 +141,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("set workspace revision: %w", err)
 		}
 	}
-	return execute(ctx, cancel, enc, root, req)
+	return execute(ctx, cancel, func(e Event) error {
+		if e.Type == "exit" && e.Code == 0 && len(req.Artifacts) == 1 {
+			return sendFile(ctx, root, req.Artifacts[0], e, out, fetch)
+		}
+		return enc.Encode(e)
+	}, root, req)
 }
 
-func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, root string, req Request) error {
+func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) error, root string, req Request) error {
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
 	cmd.Dir = filepath.Join(root, req.Source.Dir)
 	if req.Source.Sccache {
@@ -148,7 +163,7 @@ func execute(ctx context.Context, cancel context.CancelFunc, enc *json.Encoder, 
 	send := func(event Event) error {
 		mu.Lock()
 		defer mu.Unlock()
-		err := enc.Encode(event)
+		err := write(event)
 		if err != nil {
 			cancel()
 		}
@@ -279,8 +294,8 @@ func holdOutputs(ctx context.Context, send func(Event) error, result Event) erro
 	if err := send(result); err != nil {
 		return err
 	}
-	// The client uses a separate rsync connection. Keep the workspace
-	// reserved until it closes the control stream, even after exit status 0.
+	// Keep the workspace reserved through retrieval and verification, even
+	// after exit status 0. The client closes the control stream when done.
 	<-ctx.Done()
 	return nil
 }

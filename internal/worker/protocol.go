@@ -5,10 +5,11 @@ import (
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/delta"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 15
+const Protocol = 16
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -71,6 +72,7 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
+	File      *delta.File         `json:"file,omitempty"`
 	Shared    *build.SharedResult `json:"shared,omitempty"`
 	Spans     []build.Span        `json:"spans,omitempty"`
 	CacheHit  *bool               `json:"artifact_cache_hit,omitempty"`

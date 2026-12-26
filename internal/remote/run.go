@@ -121,6 +121,7 @@ type session struct {
 	offer    worker.Offer
 	cmd      *exec.Cmd
 	in       io.WriteCloser
+	out      io.Reader
 	enc      *json.Encoder
 	dec      *json.Decoder
 	cancel   context.CancelFunc
@@ -152,7 +153,7 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 		return nil, fmt.Errorf("start SSH on %s: %w", s.Host, err)
 	}
 	c := &session{
-		SSH: s, platform: d.Platform, req: req, cmd: cmd, in: in,
+		SSH: s, platform: d.Platform, req: req, cmd: cmd, in: in, out: out,
 		enc: json.NewEncoder(in), dec: json.NewDecoder(out), cancel: cancel,
 	}
 	if err := c.enc.Encode(req); err != nil {
@@ -165,25 +166,25 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 }
 
 func (s *session) run(ctx context.Context, run *build.Run, streams Streams) (int, error) {
-	var code int
+	var result worker.Event
 	streamErr := s.sync(ctx, run)
 	if streamErr == nil {
-		code, streamErr = receive(s.dec, streams, s.Stderr, run)
+		result, streamErr = receive(s.dec, streams, s.Stderr, run)
 	}
-	if streamErr == nil && code == 0 && len(s.req.Artifacts) > 0 {
+	if streamErr == nil && result.Code == 0 && len(s.req.Artifacts) > 0 {
 		if streamErr = run.Enter(build.Retrieving); streamErr == nil {
 			dest := run.Root
 			if s.req.Source.Snapshot != "" {
 				dest = s.req.Source.Snapshot
 			}
-			streamErr = s.retrieveInto(ctx, run, s.req.Source.Path(), s.req.Artifacts, dest)
+			streamErr = s.retrieveInto(ctx, run, dest, result.File)
 		}
 		_ = s.in.Close()
 	}
 	if err := s.finish(streamErr); err != nil {
 		return 0, err
 	}
-	return code, nil
+	return result.Code, nil
 }
 
 func (s *session) finish(streamErr error) error {
@@ -220,14 +221,14 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *build.Run) (int, error) {
+func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *build.Run) (worker.Event, error) {
 	if err := run.Enter(build.Running); err != nil {
-		return 0, err
+		return worker.Event{}, err
 	}
 	for {
 		var event worker.Event
 		if err := dec.Decode(&event); err != nil {
-			return 0, fmt.Errorf("read worker response before exit: %w", err)
+			return worker.Event{}, fmt.Errorf("read worker response before exit: %w", err)
 		}
 		var dst io.Writer
 		switch event.Type {
@@ -238,19 +239,19 @@ func receive(dec *json.Decoder, streams Streams, diagnostics io.Writer, run *bui
 		case "diagnostic":
 			dst = diagnostics
 		case "exit", "artifact_error":
-			return receiveResult(event, run, diagnostics)
+			return event, receiveResult(event, run, diagnostics)
 		default:
-			return 0, fmt.Errorf("unknown worker event %q", event.Type)
+			return worker.Event{}, fmt.Errorf("unknown worker event %q", event.Type)
 		}
 		if _, err := dst.Write(event.Data); err != nil {
-			return 0, fmt.Errorf("write %s: %w", event.Type, err)
+			return worker.Event{}, fmt.Errorf("write %s: %w", event.Type, err)
 		}
 	}
 }
 
-func receiveResult(event worker.Event, run *build.Run, diagnostics io.Writer) (int, error) {
+func receiveResult(event worker.Event, run *build.Run, diagnostics io.Writer) error {
 	if event.Code < 0 || event.Code > 255 {
-		return 0, fmt.Errorf("invalid worker exit code %d", event.Code)
+		return fmt.Errorf("invalid worker exit code %d", event.Code)
 	}
 	run.ExitCode, run.Execution = &event.Code, event.Execution
 	run.CacheHit, run.Bench = event.CacheHit, event.Bench
@@ -266,9 +267,9 @@ func receiveResult(event worker.Event, run *build.Run, diagnostics io.Writer) (i
 	}
 	if event.Type == "artifact_error" {
 		if err := run.Enter(build.Retrieving); err != nil {
-			return 0, err
+			return err
 		}
-		return 0, fmt.Errorf("retrieve artifacts: %s", event.Data)
+		return fmt.Errorf("retrieve artifacts: %s", event.Data)
 	}
-	return event.Code, nil
+	return nil
 }

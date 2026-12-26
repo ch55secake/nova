@@ -636,6 +636,14 @@ Nova serializes retrieval into the same local project. If two builds return
 the same file, the last installation wins. Use separate worktrees or distinct
 output paths to keep both results.
 
+If you request one regular file between 8 MiB and 1 GiB inclusive, Nova
+automatically reuses matching chunks from the installed file, even if an
+insertion moved them. The builder compresses and sends only missing chunks
+over the running build's SSH connection. Nova verifies every chunk with
+SHA-256 before installation. A missing or unreadable local file just needs
+a full download. Other sizes, directories and lists of outputs use rsync.
+No extra tools, configuration or persistent chunk cache are needed.
+
 ## Agent sessions
 
 ```sh
@@ -713,9 +721,10 @@ Queue time measures the wait for the workspace and builder slot, including
 connecting to a fallback if it wins. Execution time measures the command
 on the builder. Sync and retrieval are timed on
 the client. Total time also includes scanning, SSH setup and worker deployment.
-Upload and download count regular files and new file data reported by rsync,
-excluding reused blocks, Git objects and SSH overhead. Artifact sizes include
-reused files, so a warm build can return a binary with zero bytes downloaded.
+Upload and download count regular files and new file data before compression,
+excluding reused blocks, chunk indexes, Git objects and SSH overhead. Artifact
+sizes include reused files, so a warm build can return a binary with zero bytes
+downloaded.
 
 A failed retrieval can follow a successful command. Check the failure phase
 alongside the command exit code. Ctrl+C marks a build `cancelled`. If the
@@ -878,6 +887,41 @@ latency and reuse frequency before opting in.
 
 ## Incremental transfer experiment
 
+### Artifact downloads
+
+Two Caelum desktop debug builds (134,684,304 and 134,725,648 bytes) on
+macOS arm64 over SSH, with openrsync protocol 29. Median retrieval times
+from three interleaved runs per case, with matching SHA-256 outputs:
+
+| Local starting point | Nova 1.0.44 | Chunked | New file data, chunked |
+| --- | ---: | ---: | ---: |
+| Missing | 3.922 s | 1.978 s | 134,725,648 B |
+| Previous build | 4.064 s | 1.489 s | 112,305,981 B |
+| Ten bytes changed | 4.271 s | 0.241 s | 10,832 B |
+| Identical | 0.330 s | 0.264 s | 0 B |
+
+To isolate retrieval, put two binaries in `prev/` and `next/` in a scratch
+project. Before each run, reset local `target/bin` to the previous binary
+or remove it for a first download. For the small edit and identical cases
+use the previous binary on both sides, changing ten local bytes at offset
+62,500,123 for the edit. Compare `timings_ns.retrieval` on the same builder:
+
+```sh
+nova run --json --artifact target/bin -- sh -ec 'mkdir -p target
+cp -p next/binary target/bin'
+cmp target/bin next/binary
+```
+
+The previous build forced a full download with `--link-dest`. On a separate
+loopback run, the receiver got 134.7 MB with that method, 58.8 MB with rsync
+compression level 1, 109.9 MB with a private copy of the old binary as the
+delta basis, 43.6 MB combining both and 46.7 MB with chunking. The smallest
+transfer used more CPU: 2.62 CPU-seconds for both ends versus 1.44 for
+chunking. Plain rsync used 0.45 CPU-seconds and won on loopback (0.49 s
+versus 0.82 s). The SSH results depend on available bandwidth and CPU.
+
+### Source uploads
+
 ```sh
 nova go test ./internal/remote -run '^$' -bench '^BenchmarkIncremental$' -benchtime=5x -count=3
 ```
@@ -896,8 +940,7 @@ median of three five-edit averages:
 
 The second delta is smaller because rsync also matches data inside a changed
 block. These are loopback measurements with an intact warm receiver, not WAN
-estimates. Nova still uses normal rsync: persistent block storage, recovering
-from missing chunks and insertions that shift block boundaries need more study.
+estimates. Source uploads still use normal rsync.
 
 ## Independent test shards
 
