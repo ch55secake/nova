@@ -19,19 +19,20 @@ import (
 // Manifest is the source inventory for one invocation. Only the opaque ID,
 // never the client's absolute paths, is used to name remote directories.
 type Manifest struct {
-	Graph      *GraphSnapshot `json:"graph,omitempty"`
-	Snapshot   string         `json:"-"` // private graph file tree; Git objects still come from the checkout
-	Disposable bool           `json:"disposable,omitempty"`
-	CacheProbe string         `json:"cache_probe,omitempty"`
-	ID         string         `json:"id"`
-	Dir        string         `json:"dir"`
-	Git        bool           `json:"git"`
-	Head       string         `json:"head,omitempty"`
-	Sccache    bool           `json:"sccache,omitempty"`
-	CargoSeed  string         `json:"cargo_seed,omitempty"` // opaque scope shared by linked worktrees
-	Files      []string       `json:"-"`                    // sent only after choosing a builder
-	Index      *string        `json:"-"`                    // nil uses HEAD; empty means an empty index
-	Blobs      []string       `json:"-"`                    // staged objects absent from the HEAD transfer
+	Graph       *GraphSnapshot `json:"graph,omitempty"`
+	Snapshot    string         `json:"-"` // private graph file tree; Git objects still come from the checkout
+	Disposable  bool           `json:"disposable,omitempty"`
+	CacheProbe  string         `json:"cache_probe,omitempty"`
+	ID          string         `json:"id"`
+	Dir         string         `json:"dir"`
+	Git         bool           `json:"git"`
+	Head        string         `json:"head,omitempty"`
+	Sccache     bool           `json:"sccache,omitempty"`
+	AutoSccache bool           `json:"auto_sccache,omitempty"`
+	CargoSeed   string         `json:"cargo_seed,omitempty"` // opaque scope shared by linked worktrees
+	Files       []string       `json:"-"`                    // sent only after choosing a builder
+	Index       *string        `json:"-"`                    // nil uses HEAD; empty means an empty index
+	Blobs       []string       `json:"-"`                    // staged objects absent from the HEAD transfer
 }
 
 // A graph has one stable transfer destination per worktree and a fresh
@@ -95,8 +96,8 @@ type Project struct {
 	Dirty          bool     `toml:"-"`
 	Sync           struct{ Exclude []string }
 	Cache          struct {
-		Sccache   bool
-		CargoSeed bool `toml:"cargo_seed"`
+		Sccache   *bool
+		CargoSeed *bool `toml:"cargo_seed"`
 	}
 	Artifacts []struct {
 		Command []string
@@ -124,7 +125,7 @@ func Inspect(cwd string) (*Project, error) {
 		return nil, fmt.Errorf("parse nova.toml: %w", err)
 	}
 	m := &project.Source
-	m.Sccache = project.Cache.Sccache
+	m.Sccache = project.Cache.Sccache != nil && *project.Cache.Sccache
 	m.Dir, err = filepath.Rel(root, cwd)
 	if err != nil {
 		return nil, err

@@ -8,19 +8,19 @@ import (
 
 // Share compiler results, never Cargo's target directory or its build lock.
 // Use an absolute wrapper path so nested commands can replace PATH.
-func configureSccache(cmd *exec.Cmd) {
+func configureSccache(cmd *exec.Cmd) bool {
 	for _, key := range []string{"RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"} {
 		if _, set := os.LookupEnv(key); set {
-			return
+			return false
 		}
 	}
 	wrapper, err := exec.LookPath("sccache")
 	if err != nil || !filepath.IsAbs(wrapper) {
-		return
+		return false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return
+		return false
 	}
 	env := append(cmd.Environ(), "RUSTC_WRAPPER="+wrapper)
 	if _, set := os.LookupEnv("SCCACHE_ALLOW_INCREMENTAL"); !set {
@@ -38,4 +38,36 @@ func configureSccache(cmd *exec.Cmd) {
 		}
 	}
 	cmd.Env = env
+	return true
+}
+
+// An inferred wrapper must not take precedence over a user or project
+// Cargo configuration. Cargo reads configs from every ancestor and CARGO_HOME.
+func allowAutoWrapper(dir string) bool {
+	for _, key := range []string{"RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"} {
+		if _, set := os.LookupEnv(key); set {
+			return false
+		}
+	}
+	unconfigured := func(dir string) bool {
+		for _, file := range []string{"config", "config.toml"} {
+			if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+				return false
+			}
+		}
+		return true
+	}
+	if home := os.Getenv("CARGO_HOME"); home != "" && (!filepath.IsAbs(home) || !unconfigured(home)) {
+		return false
+	}
+	for {
+		if !unconfigured(filepath.Join(dir, ".cargo")) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }

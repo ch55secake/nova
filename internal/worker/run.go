@@ -271,9 +271,7 @@ func synchronize(ctx context.Context, home, root string, src workspace.Manifest,
 func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) error, root string, req Request) error {
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
 	cmd.Dir = filepath.Join(root, req.Source.Dir)
-	if req.Source.Sccache {
-		configureSccache(cmd)
-	}
+	wrapped := req.Source.Sccache && (!req.Source.AutoSccache || allowAutoWrapper(cmd.Dir)) && configureSccache(cmd)
 	if err := os.MkdirAll(cmd.Dir, 0o700); err != nil {
 		return fmt.Errorf("create working directory: %w", err)
 	}
@@ -282,6 +280,9 @@ func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) e
 	send := func(event Event) error {
 		mu.Lock()
 		defer mu.Unlock()
+		if event.Usage != nil {
+			event.Usage.Sccache = wrapped
+		}
 		err := write(event)
 		if err != nil {
 			cancel()
@@ -342,6 +343,9 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 	}
 	if err := runProcess(ctx, cmd, req.Profile, send, started, &result); err != nil {
 		return err
+	}
+	if result.Usage != nil {
+		result.Usage.CargoSeed = seeded
 	}
 	if result.Code != 0 {
 		return send(result)

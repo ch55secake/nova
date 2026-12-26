@@ -22,11 +22,13 @@ type Transfer struct {
 // Usage describes one process invocation, including CPU charged for waited
 // children. MaxRSS is the OS high-water mark, not a sum across processes.
 type Usage struct {
-	Setup    time.Duration `json:"setup_ns"`
-	Wall     time.Duration `json:"process_ns"`
-	CPU      time.Duration `json:"cpu_ns"`
-	MaxRSS   int64         `json:"max_rss_bytes"`
-	Pressure bool          `json:"memory_pressure"`
+	Setup     time.Duration `json:"setup_ns"`
+	Wall      time.Duration `json:"process_ns"`
+	CPU       time.Duration `json:"cpu_ns"`
+	MaxRSS    int64         `json:"max_rss_bytes"`
+	Pressure  bool          `json:"memory_pressure"`
+	CargoSeed bool          `json:"cargo_seeded,omitempty"`
+	Sccache   bool          `json:"sccache_configured,omitempty"`
 }
 
 type Artifact struct {
