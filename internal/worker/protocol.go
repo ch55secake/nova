@@ -18,6 +18,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Light          build.WorkspaceHint `json:"light,omitzero"`
 	Shared         *config.SharedCache `json:"shared,omitempty"`
 	TrackWorkspace bool                `json:"track_workspace,omitempty"`
 	Tools          []string            `json:"tools,omitempty"`

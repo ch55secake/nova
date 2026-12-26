@@ -22,7 +22,11 @@ func (r *reservation) release() {
 }
 
 func reserve(ctx context.Context, slots, worktree string, maxJobs int, busy func(QueueInfo) error) (*reservation, error) {
-	for _, dir := range []string{slots, worktree} {
+	return reserveRequest(ctx, slots, queueRequest{Worktree: worktree, MaxJobs: maxJobs}, busy)
+}
+
+func reserveRequest(ctx context.Context, slots string, request queueRequest, busy func(QueueInfo) error) (*reservation, error) {
+	for _, dir := range []string{slots, request.Worktree} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
@@ -32,7 +36,7 @@ func reserve(ctx context.Context, slots, worktree string, maxJobs int, busy func
 		return nil, err
 	}
 	defer func() { _ = gate.Close() }()
-	q := waiter{queueRequest: queueRequest{Worktree: worktree, MaxJobs: maxJobs}}
+	q := waiter{queueRequest: request}
 	defer q.leave()
 	lastAhead, moved := -1, time.Now()
 	for {
