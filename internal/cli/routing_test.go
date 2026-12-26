@@ -66,7 +66,7 @@ func TestRoutingAcrossWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if oldProject.Source.ID == mainProject.Source.ID || oldProject.Cache.Sccache || !mainProject.Cache.Sccache {
+	if oldProject.Source.ID == mainProject.Source.ID || oldProject.Source.Sccache || !mainProject.Source.Sccache {
 		t.Fatal("workspace identity or branch configuration leaked")
 	}
 	scope := mainProject.CargoSeedScope()

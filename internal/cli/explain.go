@@ -99,10 +99,11 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 		}
 		d.field("Shared cache", state)
 	}
-	if useSccache(cmd, project) {
+	rust := opts.rustCache(cmd, project, args)
+	if rust.wrapper {
 		d.field("Rust cache", "sccache requested")
 	}
-	if opts.useCargoSeed(cmd, project) {
+	if rust.seed {
 		d.field("Cargo seed", "copy-on-write requested for a new target on a compatible builder")
 	}
 	d.field("Platform", cmp.Or(req.Platform, "any supported"))

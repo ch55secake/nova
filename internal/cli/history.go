@@ -210,6 +210,12 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	d.field("Execution", duration(r.Execution))
 	if u := r.Usage; u != nil && u.Wall > 0 {
 		d.field("Worker setup", duration(u.Setup))
+		if u.CargoSeed {
+			d.field("Cargo seed", "restored")
+		}
+		if u.Sccache {
+			d.field("sccache", "wrapper configured")
+		}
 		d.field("Process", fmt.Sprintf("%s, CPU %s (%.2f cores), max RSS %.1f MiB, memory pressure %t",
 			duration(u.Wall), duration(u.CPU), float64(u.CPU)/float64(u.Wall), float64(u.MaxRSS)/(1<<20), u.Pressure))
 	}

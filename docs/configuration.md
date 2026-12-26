@@ -610,9 +610,18 @@ local edits that preserve size and timestamp. See
 
 ## Sharing Rust dependencies
 
+At a Git project root with `Cargo.toml` and `Cargo.lock`, Nova automatically
+requests private dependency seeding and the builder's `sccache` wrapper
+for ordinary `cargo build`, `check`, `test` and `clippy` runs, and single
+Make targets `build`, `check`, `test`, `lint` and `cli`. The same applies
+behind `nix develop -c`. Custom target, profile, config and manifest flags
+on Cargo commands disable inference. Graph tasks declare caches separately.
+`nova history show ID` reports an installed seed and wrapper configuration;
+configuring a wrapper is not proof of a compiler cache hit.
+
+Automatic wrapper selection defers to existing Cargo config files.
 Install `sccache` on the builder's SSH path (`nova doctor` checks for it).
-Try `nova --sccache cargo build`, or enable it for commands including Make
-and Nix builds in `nova.toml`:
+Request it explicitly with `nova --sccache cargo build` or in `nova.toml`:
 
 ```toml
 [cache]
@@ -643,10 +652,12 @@ sccache = true
 cargo_seed = true
 ```
 
-Seeding is independent of `sccache` and off by default. It needs a Git
+Seeding is independent of `sccache`. Set either project key to `false`
+to disable automatic selection. The command-line flags override project
+settings. Seeding needs a Git
 worktree root with `Cargo.toml` and `Cargo.lock`. When `target/` is absent,
 Nova tries the most recent compatible idle workspace from the same client
-and repository. Both runs must opt in. The working directory, command
+and repository. Both runs must participate. The working directory, command
 executable and required tools, sccache setting, Cargo manifests, lockfile,
 root Cargo config, Rust toolchain files and Nix flake inputs must match.
 

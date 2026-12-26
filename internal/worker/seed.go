@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -55,6 +56,29 @@ func cargoSeedKey(ctx context.Context, root string, req Request) string {
 	defer func() { _ = tree.Close() }()
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%q %q %q\n", m.CargoSeed, m.Dir, tools)
+	// A rustup shim can serve multiple toolchains. Include selectors and
+	// flags even when two commands resolve to the same executable.
+	for _, arg := range req.Argv[1:] {
+		if arg == "--" {
+			break
+		}
+		if strings.HasPrefix(arg, "+") {
+			_, _ = fmt.Fprintf(h, "selector %q\n", arg)
+		}
+	}
+	for _, key := range []string{"RUSTUP_TOOLCHAIN", "RUSTC", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"} {
+		value, set := os.LookupEnv(key)
+		_, _ = fmt.Fprintf(h, "%s %t %q\n", key, set, value)
+	}
+	for _, name := range []string{"cargo", "rustc", "sccache"} {
+		if path, err := exec.LookPath(name); err == nil {
+			info, err := os.Stat(path)
+			if err != nil {
+				return ""
+			}
+			_, _ = fmt.Fprintf(h, "%s %q %d %d\n", name, path, info.Size(), info.ModTime().UnixNano())
+		}
+	}
 	for _, path := range m.Files {
 		switch path {
 		case "Cargo.lock", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml", "flake.nix", "flake.lock":

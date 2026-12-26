@@ -39,6 +39,17 @@ func TestCargoSeedCompatibility(t *testing.T) {
 	if key == "" || cargoSeedKey(t.Context(), root, req) != key {
 		t.Fatal("a source edit prevented cache reuse")
 	}
+	t.Run("toolchain", func(t *testing.T) {
+		next := req
+		next.Argv = []string{"sh", "+nightly", "check"}
+		if cargoSeedKey(t.Context(), root, next) == key {
+			t.Fatal("ignored toolchain selector")
+		}
+		t.Setenv("RUSTFLAGS", "-C opt-level=1")
+		if cargoSeedKey(t.Context(), root, req) == key {
+			t.Fatal("ignored compiler flags")
+		}
+	})
 	for _, name := range []string{"Cargo.lock", "lib/Cargo.toml", "flake.lock"} {
 		write(name, "b")
 		if cargoSeedKey(t.Context(), root, req) == key {
