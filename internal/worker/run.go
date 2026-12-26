@@ -162,6 +162,9 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	case inventory := <-selected:
 		req.Source.Files = inventory.Files
 		req.Source.Index = inventory.Index
+		if g := req.Source.Graph; g != nil {
+			g.Give, g.Take = inventory.Give, inventory.Take
+		}
 		compare = inventory.Compare
 	}
 	marker := offer.Hint.Generation
@@ -186,6 +189,11 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	}
 	if ctx.Err() != nil {
 		return nil
+	}
+	if g := req.Source.Graph; g != nil && len(g.Take) > 0 {
+		if err := graphLinks(ctx, root, g, false); err != nil {
+			return fmt.Errorf("read intermediate output: %w", err)
+		}
 	}
 	return execute(ctx, cancel, func(e Event) error {
 		if e.Type == "exit" && e.Code == 0 && len(req.Artifacts) == 1 {
@@ -341,6 +349,12 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 		}
 	}
 	// Cargo can update the lockfile during the command.
+	if g := req.Source.Graph; g != nil && len(g.Give) > 0 {
+		if err := graphLinks(ctx, root, g, true); err != nil {
+			result.Type, result.Data = "artifact_error", []byte("stage intermediate output: "+err.Error())
+			return send(result)
+		}
+	}
 	if seed != "" && ctx.Err() == nil && cargoSeedKey(ctx, root, req) == seed {
 		if req.Source.Graph != nil {
 			graphSeed(ctx, root, seed, req.Storage.FreeGiB, true)

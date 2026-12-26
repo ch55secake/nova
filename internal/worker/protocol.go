@@ -59,6 +59,8 @@ const (
 )
 
 type Prepare struct {
+	Give  []string `json:"give,omitempty"`
+	Take  []string `json:"take,omitempty"`
 	Files []string `json:"files"`
 	Index *string  `json:"index,omitempty"`
 	// When requested, one byte vector follows Ready, in Files order.

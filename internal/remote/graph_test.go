@@ -53,6 +53,22 @@ func testGraphSnapshots(t *testing.T, client SSH, d Deployment) {
 	write("input", "modified")
 	g.Token = rand.Text()
 	graphRun(t, client, d, src, `test "$(cat link)" = modified`)
+	src.Files = src.Files[:g.Count]
+	g.Give = []string{"out/file", "dir"}
+	graphRun(t, client, d, src, `mkdir out dir; echo compiled > out/file; echo data > dir/part`)
+	g.Take, g.Give = g.Give, nil
+	for range 2 {
+		r := graphRun(t, client, d, src, `test "$(cat out/file)" = compiled; test "$(cat dir/part)" = data; echo bad > out/file`)
+		if r.Upload.Bytes != 0 || r.Download.Bytes != 0 {
+			t.Fatal("unexpected intermediate transfer")
+		}
+	}
+	if err := client.ClearGraph(t.Context(), *g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), g.Stage())); !os.IsNotExist(err) {
+		t.Fatal("staging directory leaked")
+	}
 }
 
 func BenchmarkGraphSnapshots(b *testing.B) {

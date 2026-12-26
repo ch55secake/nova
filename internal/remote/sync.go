@@ -24,6 +24,15 @@ func (s SSH) transferCommand(escapedQuote string) string {
 
 func (s SSH) rsyncSSH() string { return s.transferCommand("''") }
 
+func (s SSH) ClearGraph(ctx context.Context, graph workspace.GraphSnapshot) error {
+	if len(s.Routes) > 0 {
+		if _, err := s.Detect(ctx); err != nil {
+			return err
+		}
+	}
+	return s.Command(ctx, `rm -rf "$HOME/`+graph.Stage()+`"`).Run()
+}
+
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
 	files := req.Source.Files
@@ -31,7 +40,11 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 		return fmt.Errorf("invalid frozen inventory for %s", s.Host)
 	}
 	compare := s.hint.Generation != "" && req.Source.Snapshot == "" && len(files) > 0 && len(files) <= workspace.MaxCompareFiles
-	if err := s.enc.Encode(worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}); err != nil {
+	inventory := worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}
+	if g := req.Source.Graph; g != nil {
+		inventory.Give, inventory.Take = g.Give, g.Take
+	}
+	if err := s.enc.Encode(inventory); err != nil {
 		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
 	}
 	var ready worker.Ready

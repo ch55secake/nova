@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/remote"
@@ -78,10 +79,26 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			hosts[t.group] = cache[key]
 		}
 		var mu sync.Mutex
+		stages := map[string]config.Builder{}
+		defer func() {
+			for name, b := range stages {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				client := remote.SSH{Host: b.Host, Routes: b.Routes, SSHConfig: b.SSHConfig, Stderr: cmd.ErrOrStderr()}
+				if err := client.ClearGraph(ctx, *p.Source.Graph); err != nil {
+					cmd.PrintErrf("nova: clean intermediate files on %s: %v\n", name, err)
+				}
+				cancel()
+			}
+		}()
 		var batch remote.Batch
 		defer batch.Close()
 		results := runBatch(cmd, p, c.Policy, g, hosts, func(i int, h shardHost) shardResult {
 			task := g.Tasks[i]
+			if len(task.Intermediates) > 0 {
+				mu.Lock()
+				stages[h.name] = h.builder
+				mu.Unlock()
+			}
 			project := g.project(p, task)
 			child := &cobra.Command{}
 			child.SetContext(cmd.Context())
@@ -260,6 +277,14 @@ func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Projec
 	_, _ = rand.Read(id[:])
 	task.Source.ID = fmt.Sprintf("%x", id)
 	task.Source.Files = slices.Clip(p.Source.Files)
+	if p.Source.Graph != nil {
+		graph := *p.Source.Graph
+		graph.Give = t.Intermediates
+		for _, j := range t.deps {
+			graph.Take = append(graph.Take, g.Tasks[j].Intermediates...)
+		}
+		task.Source.Graph = &graph
+	}
 	for _, j := range t.deps {
 		task.Source.Files = append(task.Source.Files, g.Tasks[j].Outputs...)
 	}

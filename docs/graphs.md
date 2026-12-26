@@ -73,6 +73,14 @@ artifact request. Go already uses its per-user toolchain cache.
   success. Nova stages them privately on the client, forwards them to
   dependants and installs them in the checkout only after all tasks succeed.
   As for ordinary artifact retrieval, existing directories are merged.
+- Use `intermediates = ["out/seed"]` instead of `outputs` on a
+  non-portable producer for files needed only by direct consumers. The
+  builder stages regular files or directories without links, checks a
+  SHA-256 tree digest on each private copy, and transfers no file data
+  through the client. They must have a consumer and never publish into
+  the checkout. Nova removes the stage at graph exit, including on
+  cancellation. An interrupted SSH cleanup can leave a private directory
+  under `~/.nova/graph-stage` on the builder.
 - Non-portable producers and their direct consumers share one builder.
   This constraint is transitive, including at joins. Set `portable = true`
   on a producer only if all its consumers may run elsewhere. For example,

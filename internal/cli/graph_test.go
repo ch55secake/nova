@@ -43,6 +43,8 @@ portable=true
 func TestGraphValidation(t *testing.T) {
 	for _, tc := range []struct{ from, to, want string }{
 		{`id="seed"`, `id="a"`, "duplicate"},
+		{`outputs=["out/seed"]`, `intermediates=["out/seed"]`, "same-builder"},
+		{`inputs=["out/a","out/b"]`, `intermediates=["out/a"]`, "conflicting"},
 		{`id="seed"`, `id="gone"`, "missing dependency"},
 		{`id="seed"`, `id="seed"` + "\ndepends=[\"join\"]", "cycle"},
 		{`outputs=["out/a"]`, `outputs=["out"]`, "conflicting outputs"},
@@ -54,6 +56,24 @@ func TestGraphValidation(t *testing.T) {
 		_, err := readGraph(strings.NewReader(strings.Replace(diamond, tc.from, tc.to, 1)), p)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", tc.want, err)
+		}
+	}
+}
+
+func TestLocalGraphEdge(t *testing.T) {
+	plan := strings.Replace(diamond, "outputs=[\"out/seed\"]\nportable=true", "intermediates=[\"out/seed\"]", 1)
+	p := &workspace.Project{Source: workspace.Manifest{Graph: &workspace.GraphSnapshot{Token: "test"}}}
+	g, err := readGraph(strings.NewReader(plan), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(g.outputs, "out/seed") || g.Tasks[1].group != g.Tasks[2].group || g.Tasks[2].group != g.Tasks[3].group {
+		t.Fatal("local outputs published or not pinned")
+	}
+	for _, i := range []int{2, 3} {
+		m := g.project(p, g.Tasks[i]).Source
+		if len(m.Files) != 0 || !slices.Equal(m.Graph.Take, []string{"out/seed"}) {
+			t.Fatalf("forwarded via client: %+v", m)
 		}
 	}
 }

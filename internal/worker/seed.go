@@ -37,7 +37,11 @@ func cargoSeedKey(ctx context.Context, root string, req Request) string {
 		return ""
 	}
 	// A seed must never satisfy a request to retrieve a missing output.
-	for _, output := range req.Artifacts {
+	outputs := req.Artifacts
+	if m.Graph != nil {
+		outputs = slices.Concat(outputs, m.Graph.Give)
+	}
+	for _, output := range outputs {
 		path := strings.ToLower(filepath.Clean(output)) + "/"
 		if path == "target/" || path == "target/debug/" || strings.HasPrefix(path, "target/debug/deps/") ||
 			strings.HasPrefix(path, "target/debug/.fingerprint/") || strings.HasPrefix(path, "target/debug/incremental/") {

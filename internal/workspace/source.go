@@ -40,6 +40,12 @@ type GraphSnapshot struct {
 	Base  string
 	Token string
 	Count int
+	Give  []string `json:"-"`
+	Take  []string `json:"-"`
+}
+
+func (g GraphSnapshot) Stage() string {
+	return fmt.Sprintf(".nova/graph-stage/%x", sha256.Sum256([]byte(g.Token)))
 }
 
 func (g GraphSnapshot) Path() string {
