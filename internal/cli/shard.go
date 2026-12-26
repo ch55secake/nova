@@ -192,7 +192,7 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 		candidates[i] = hosts
 	}
 	if plan {
-		return showShardPlan(cmd, p.Root, baseline(g, candidates))
+		return showShardPlan(cmd, p, baseline(g, candidates))
 	}
 	var mu sync.Mutex
 	var batch remote.Batch
@@ -227,9 +227,9 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 	return failure
 }
 
-func showShardPlan(cmd *cobra.Command, root string, s schedule) error {
+func showShardPlan(cmd *cobra.Command, p *workspace.Project, s schedule) error {
 	enabled, _ := cmd.Flags().GetBool("balance")
-	d, cost := s.plan(cmd.Context(), root, enabled)
+	d, cost := s.plan(cmd.Context(), p, enabled)
 	cmd.Printf("schedule: %s\n", d.reason)
 	for _, i := range d.order {
 		task := s.graph.Tasks[i]

@@ -535,6 +535,13 @@ compares the remaining costs before sending either builder any files:
   No extra SSH connection or version command is needed. List important
   compilers in `requirements.tools`; tools hidden inside a wrapper and
   changes to uncommitted inputs may invalidate estimates.
+- When exact evidence is sparse, use five to nine matching observations
+  from the same Git repository over seven days, including other revisions
+  and linked worktrees. Match command, directory, builder, platform, tool
+  digest and cold/existing state. Discard evicted generations from this
+  checkout. These estimates need a saving of at least one second and 10%
+  of fallback cost, and cap waiting at 500 ms. They never select reusable
+  files or change cache keys.
 - Require an existing primary generation with matching non-cold samples.
   An empty fallback uses prior cold samples when available, otherwise
   comparable past timings. Without sufficient evidence, take the available

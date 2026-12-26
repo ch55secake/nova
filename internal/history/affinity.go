@@ -41,11 +41,20 @@ func Forecast(ctx context.Context, r *build.Run, primary, fallback Candidate, no
 	}
 	defer func() { _ = db.Close() }()
 	args, _ := json.Marshal(r.Argv)
-	p := samplesFor(ctx, db, primary, r, string(args), now, true)
+	broader := false
+	find := func(c Candidate, primary bool) affinitySamples {
+		s := samplesFor(ctx, db, c, r, string(args), now, primary)
+		if len(s.work) >= 3 || offline || r.RepositoryID == "" {
+			return s
+		}
+		broader = true
+		return repositorySamples(ctx, db, c, r, string(args), now)
+	}
+	p := find(primary, true)
 	if len(p.work) < 3 {
 		return a
 	}
-	f := samplesFor(ctx, db, fallback, r, string(args), now, false)
+	f := find(fallback, false)
 	if len(f.work) < 3 {
 		return a
 	}
@@ -56,13 +65,53 @@ func Forecast(ctx context.Context, r *build.Run, primary, fallback Candidate, no
 	// Leave a margin for estimate error, and never park an available
 	// fallback indefinitely even for a very expensive cold build.
 	limit := min(2*time.Second, saving/2)
-	if saving < 500*time.Millisecond || a.Queue > limit {
+	margin := 500 * time.Millisecond
+	if broader {
+		limit = min(limit, 500*time.Millisecond)
+		margin = max(time.Second, a.FallbackCost/10)
+	}
+	if saving < margin || a.Queue > limit {
 		a.Reason = "idle fallback favored after queue and sync costs"
 		return a
 	}
 	a.Limit = limit
 	a.Reason = "recent workspace likely faster after queue and sync costs"
+	if broader {
+		a.Reason = "repository timings favor an existing primary replica"
+	}
 	return a
+}
+
+// Broaden timing evidence only. Other worktrees have their own generations;
+// for this worktree an evicted replica is never evidence of a warm workspace.
+func repositorySamples(ctx context.Context, db *sql.DB, c Candidate, r *build.Run, argv string, now time.Time) affinitySamples {
+	rows, err := db.QueryContext(ctx, `SELECT sync_ns+execution_ns,queue_ns FROM build_usage u
+		JOIN builds b ON b.id=u.build_id JOIN build_affinity a ON a.build_id=b.id
+		LEFT JOIN build_sessions s ON s.build_id=b.id
+		WHERE u.repository=? AND dir=? AND argv=? AND builder=? AND platform=? AND tools=?
+		AND status='succeeded' AND execution_ns>0 AND COALESCE(cache_hit,0)=0
+		AND length(workspace)=64 AND generation<>'' AND cold=?
+		AND (root<>? OR (workspace=? AND (cold OR generation=?)))
+		AND started_ns BETWEEN ? AND ? ORDER BY started_ns DESC LIMIT 9`,
+		r.RepositoryID, r.Dir, argv, c.Name, c.Platform, c.Hint.Tools, c.Hint.Generation == "",
+		r.Root, r.Workspace, c.Hint.Generation, now.Add(-7*24*time.Hour).UnixNano(), now.UnixNano())
+	if err != nil {
+		return affinitySamples{}
+	}
+	defer func() { _ = rows.Close() }()
+	var s affinitySamples
+	for rows.Next() {
+		var work, queue time.Duration
+		if rows.Scan(&work, &queue) != nil {
+			return affinitySamples{}
+		}
+		s.work = append(s.work, work)
+		s.queue = append(s.queue, queue)
+	}
+	if rows.Err() != nil || len(s.work) < 5 {
+		return affinitySamples{}
+	}
+	return s
 }
 
 func samplesFor(ctx context.Context, db *sql.DB, c Candidate, r *build.Run, argv string, now time.Time, primary bool) affinitySamples {
