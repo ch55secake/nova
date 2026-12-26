@@ -44,6 +44,9 @@ func TestStorageCollection(t *testing.T) {
 	if marker := generation(primary, true); marker == "" || marker != generation(primary, false) {
 		t.Fatal("missing workspace identity")
 	}
+	if err := os.WriteFile(filepath.Join(primary, seedMarker), []byte("key"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	lock, err := tryLock(filepath.Join(base, id, "1.lock"))
 	if err != nil || lock == nil {
 		t.Fatal("hold replica", err)
@@ -61,6 +64,9 @@ func TestStorageCollection(t *testing.T) {
 	}
 	if generation(primary, false) != "" {
 		t.Fatal("evicted workspace still warm")
+	}
+	if _, err := os.Lstat(filepath.Join(primary, seedMarker)); !os.IsNotExist(err) {
+		t.Fatal("evicted workspace still advertised as a seed")
 	}
 	for _, path := range []string{sentinel, filepath.Join(base, id, "1.lock"), filepath.Join(base, id+"-1", "src"), filepath.Join(base, newest, "src"), filepath.Join(base, "unmanaged", "src")} {
 		if _, err := os.Stat(path); err != nil {

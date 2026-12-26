@@ -544,8 +544,8 @@ The worker prefers the primary workspace under `~/.nova/workspaces/` for
 each client and worktree. Overlapping builds use other persistent copies,
 each with its own Git index, source files and build directory. The worker
 removes previously synced files that disappear locally and keeps remote-only
-files such as compiler caches. A new copy starts cold: run dependent steps
-in a single command if they need to share generated files.
+files such as compiler caches. A new copy starts cold by default. Run
+dependent steps in a single command if they need to share generated files.
 
 ## Sharing Rust dependencies
 
@@ -569,6 +569,37 @@ Existing sccache server and directory settings take precedence. Inspect hits
 with `nova -b mac-builder --sccache sccache --show-stats`. Cache keys and eviction
 are managed by sccache; incremental workspace crates still use Cargo's local
 outputs. Two cold builds can both miss before either stores a result.
+
+### Seeding a new Cargo target
+
+Run `nova --cargo-seed cargo build --locked` in one worktree, then in a
+linked worktree on the same builder. Or enable it for the project, including
+Make and Nix commands, by adding `cargo_seed` to the existing cache settings:
+
+```toml
+[cache]
+sccache = true
+cargo_seed = true
+```
+
+Seeding is independent of `sccache` and off by default. It needs a Git
+worktree root with `Cargo.toml` and `Cargo.lock`. When `target/` is absent,
+Nova tries the most recent compatible idle workspace from the same client
+and repository. Both runs must opt in. The working directory, command
+executable and required tools, sccache setting, Cargo manifests, lockfile,
+root Cargo config, Rust toolchain files and Nix flake inputs must match.
+
+Nova uses macOS `clonefile` or Linux `FICLONE` to give the new workspace
+private copies of dependency libraries, their fingerprints and finalized
+rustc incremental data under `target/debug/`. Cargo still runs and checks
+the cache. Local crate fingerprints, final binaries, build script outputs
+and symlinks stay behind. A busy donor, unsupported filesystem or failed
+clone means a normal cold build.
+
+`nova explain -- cargo build --locked` shows the request. A successful
+clone prints `nova: seeded Cargo cache using copy-on-write` on stderr.
+Use `--cargo-seed=false` to opt out for a run; it leaves an existing
+`target/` intact. Compare fresh worktrees when measuring the effect.
 
 ## Build artifacts
 

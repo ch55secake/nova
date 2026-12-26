@@ -69,6 +69,10 @@ func TestRoutingAcrossWorktrees(t *testing.T) {
 	if oldProject.Source.ID == mainProject.Source.ID || oldProject.Cache.Sccache || !mainProject.Cache.Sccache {
 		t.Fatal("workspace identity or branch configuration leaked")
 	}
+	scope := mainProject.CargoSeedScope()
+	if scope == "" || oldProject.CargoSeedScope() != scope {
+		t.Fatal("linked worktrees have different Cargo seed scopes")
+	}
 	check(repo, "disabled (worktree opt-out)", "disable", "--worktree")
 	check(older, "enabled (repository opt-in)", "status")
 	check(repo, "enabled (nova.toml)", "enable", "--worktree")
@@ -78,6 +82,10 @@ func TestRoutingAcrossWorktrees(t *testing.T) {
 	clone := filepath.Join(home, "clone")
 	git("clone", "-qb", "old", repo, clone)
 	check(clone, "disabled (no opt-in)", "status")
+	other, err := workspace.Scan(t.Context(), clone)
+	if err != nil || other.CargoSeedScope() == scope {
+		t.Fatalf("separate clone shared Cargo seed scope: %v", err)
+	}
 	export := func(dir, want string, args ...string) {
 		t.Helper()
 		t.Chdir(dir)

@@ -106,6 +106,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if req.Source.Disposable {
 		// Only the selected worker owns this per-attempt source directory.
 		defer func() { _ = os.RemoveAll(filepath.Dir(root)) }()
+	} else {
+		// A failed sync, cancellation or non-participating command must not
+		// leave this replica advertised as a successful seed.
+		_ = os.Remove(filepath.Join(filepath.Dir(root), seedMarker))
 	}
 	ready, err := prepare(ctx, root, req.Source)
 	if err != nil {
@@ -185,14 +189,32 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 		result.Execution = time.Since(started)
 		return holdOutputs(ctx, send, result)
 	}
+	seed := cargoSeedKey(ctx, root, req)
+	if seed != "" && seedCargo(ctx, root, seed, req.Storage.FreeGiB) {
+		if err := send(Event{Type: "diagnostic", Data: []byte("nova: seeded Cargo cache using copy-on-write\n")}); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := runProcess(ctx, cmd, req.Profile, send, started, &result); err != nil {
 		return err
 	}
-	if result.Code != 0 || len(req.Artifacts) == 0 {
+	if result.Code != 0 {
 		return send(result)
 	}
-	if err := checkOutputs(root, req.Artifacts); err != nil {
-		result.Type, result.Data = "artifact_error", []byte(err.Error())
+	if len(req.Artifacts) != 0 {
+		if err := checkOutputs(root, req.Artifacts); err != nil {
+			result.Type, result.Data = "artifact_error", []byte(err.Error())
+			return send(result)
+		}
+	}
+	// Cargo can update the lockfile during the command.
+	if seed != "" && ctx.Err() == nil && cargoSeedKey(ctx, root, req) == seed {
+		markCargoSeed(root, seed)
+	}
+	if len(req.Artifacts) == 0 {
 		return send(result)
 	}
 	if cache != nil && ctx.Err() == nil {
