@@ -136,7 +136,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		}
 		execute := func(builder config.Builder) error {
 			connect := func(b config.Builder) remote.SSH {
-				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, NativeBoat: b.NativeBoat, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
 			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)

@@ -149,7 +149,7 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 					} else if err := q.Trigger("warm"); err != nil {
 						return err
 					}
-					client := remote.SSH{Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Requirements: req, Stderr: diag}
+					client := remote.SSH{Host: b.Host, NativeBoat: b.NativeBoat, SSHConfig: b.SSHConfig, Routes: b.Routes, Requirements: req, Stderr: diag}
 					err := reserve(remote.Fallback{Name: "ephemeral:" + a.Provider, Client: client})
 					if err == nil {
 						outcome = "won"

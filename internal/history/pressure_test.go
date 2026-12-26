@@ -62,4 +62,11 @@ func TestPressureHistory(t *testing.T) {
 	if n, _, err := q.Demand(ctx, 1); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
+	if err := q.Finish("failed", 0); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Get(q.id)
+	if err != nil || len(r.Admissions) != 1 || r.Admissions[0].Failure != "provider start" {
+		t.Fatalf("missing failed start: %+v, %v", r.Admissions, err)
+	}
 }

@@ -106,12 +106,13 @@ func (p Provider) Lifetime() (time.Duration, error) {
 }
 
 type Builder struct {
-	SSHConfig string   `toml:"-"`
-	Storage   Storage  `toml:"-"`
-	Routes    []string `toml:"-"`
-	Host      string   `toml:"host"`
-	MaxJobs   *int     `toml:"max_jobs,omitempty"`
-	Fallback  string   `toml:"fallback,omitempty"`
+	NativeBoat bool     `toml:"-"`
+	SSHConfig  string   `toml:"-"`
+	Storage    Storage  `toml:"-"`
+	Routes     []string `toml:"-"`
+	Host       string   `toml:"host"`
+	MaxJobs    *int     `toml:"max_jobs,omitempty"`
+	Fallback   string   `toml:"fallback,omitempty"`
 }
 
 // An omitted limit asks the builder to size itself at admission time.

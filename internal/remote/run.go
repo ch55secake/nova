@@ -32,7 +32,7 @@ type Streams struct {
 func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams, fallback *Fallback) (int, error) {
 	overflow := s.Overflow
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := s.Deploy(deployCtx)
+	d, err := s.deployCommand(deployCtx, run.Argv)
 	cancel()
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
 	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
@@ -43,7 +43,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 		s.Overflow = overflow
 		deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		d, err = s.Deploy(deployCtx)
+		d, err = s.deployCommand(deployCtx, run.Argv)
 		run.Builder = fallback.Name
 		req.Fallback, req.MaxJobs = true, fallback.MaxJobs
 		fallback = nil

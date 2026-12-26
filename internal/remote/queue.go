@@ -23,7 +23,7 @@ func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request
 	client := f.Client
 	client.Stderr = stderr
 	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := client.Deploy(deployCtx)
+	d, err := client.deployCommand(deployCtx, req.Argv)
 	cancel()
 	if err != nil {
 		if client.admission != nil && errors.Is(err, errUnavailable) {
@@ -52,6 +52,9 @@ func (s *session) readOffer() error {
 	case worker.Reserved, worker.Busy:
 		return nil
 	case worker.Unavailable:
+		if s.admission != nil {
+			s.admission.Failure = "command lookup"
+		}
 		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
 	case worker.LowSpace:
 		return fmt.Errorf("%w: %s below %d GiB free after cleanup; check nova storage", errUnavailable, s.Host, s.req.Storage.FreeGiB)

@@ -54,21 +54,44 @@ func (s SSH) checkRequirements(ctx context.Context, platform string) error {
 	if need := s.Requirements.Platform; need != "" && need != platform {
 		return fmt.Errorf("%w: %s has platform %s, need %s", errUnavailable, s.Host, platform, need)
 	}
+	if s.boatNix {
+		if platform != "linux/amd64" {
+			return fmt.Errorf("%w: unsupported Boat Nix platform %s", errUnavailable, platform)
+		}
+		if err := s.Command(ctx, prepareNix).Run(); err != nil {
+			s.failure(ctx, "Boat Nix setup")
+			return fmt.Errorf("prepare Nix on %s: %w", s.Host, err)
+		}
+	}
 	var checks []string
 	for _, tool := range s.Requirements.Tools {
 		checks = append(checks, "command -v "+tool+" >/dev/null")
 	}
 	if len(checks) > 0 {
 		if err := s.Command(ctx, strings.Join(checks, " && ")).Run(); err != nil {
+			s.failure(ctx, "required tools")
 			return fmt.Errorf("%w: check executables %v on %s: %w", errUnavailable, s.Requirements.Tools, s.Host, err)
 		}
 	}
 	return nil
 }
 
+func (s *SSH) deployCommand(ctx context.Context, argv []string) (Deployment, error) {
+	s.boatNix = s.NativeBoat && needsNix(argv, s.Requirements.Tools)
+	return s.Deploy(ctx)
+}
+
+// Store only the stage. SSH and provider errors can contain sensitive data.
+func (s SSH) failure(ctx context.Context, stage string) {
+	if s.admission != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		s.admission.Failure = stage
+	}
+}
+
 func (s *SSH) Deploy(ctx context.Context) (Deployment, error) {
 	system, err := s.Detect(ctx)
 	if err != nil {
+		s.failure(ctx, "SSH platform probe")
 		return Deployment{}, err
 	}
 	platform, ok := platforms[system]
@@ -82,7 +105,11 @@ func (s *SSH) Deploy(ctx context.Context) (Deployment, error) {
 	if err != nil {
 		return Deployment{}, fmt.Errorf("missing %s worker; rebuild Nova with make build: %w", platform, err)
 	}
-	return s.deploy(ctx, platform, data)
+	d, err := s.deploy(ctx, platform, data)
+	if err != nil {
+		s.failure(ctx, "worker deployment")
+	}
+	return d, err
 }
 
 // Only the locally computed hexadecimal digest is interpolated into shell code.

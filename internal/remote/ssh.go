@@ -17,6 +17,8 @@ import (
 )
 
 type SSH struct {
+	NativeBoat     bool
+	boatNix        bool
 	admission      *build.Admission
 	VerifyArtifact func(*os.Root, string) error
 	Shared         *config.SharedCache
@@ -84,6 +86,9 @@ func (s *SSH) Detect(ctx context.Context) (string, error) {
 }
 
 func (s SSH) Command(ctx context.Context, script string) *exec.Cmd {
+	if s.boatNix {
+		script = nixEnvironment + script
+	}
 	args := []string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"}
 	if s.SSHConfig != "" {
 		args = append(args, "-F", s.SSHConfig)
