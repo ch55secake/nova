@@ -43,6 +43,7 @@ func TestConcurrentBuilds(t *testing.T) {
 				{Builder: r.Builder, Status: "reserved", Limit: 2, Used: 2, Ahead: i, Reason: "capacity"},
 			}
 			r.Execution = 1234 * time.Millisecond
+			r.Usage = &build.Usage{Wall: time.Second, CPU: 2 * time.Second, MaxRSS: 987654, Pressure: i%2 == 0}
 			if err := store.Save(&r); err != nil {
 				t.Error(err)
 				return
@@ -50,7 +51,7 @@ func TestConcurrentBuilds(t *testing.T) {
 			got, err := store.Get(id)
 			if err != nil || got.Status != "succeeded" || got.ExitCode == nil || *got.ExitCode != 0 ||
 				!slices.Equal(got.Argv, r.Argv) || !slices.Equal(got.Artifacts, r.Artifacts) || !slices.Equal(got.Admissions, r.Admissions) ||
-				got.Execution != r.Execution || got.Download != r.Download || !got.Started.Equal(r.Started) {
+				got.Usage == nil || *got.Usage != *r.Usage || got.Execution != r.Execution || got.Download != r.Download || !got.Started.Equal(r.Started) {
 				t.Errorf("record %d: %+v, %v", id, got, err)
 			}
 		})

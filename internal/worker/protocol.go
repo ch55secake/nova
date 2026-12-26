@@ -83,6 +83,7 @@ type Start struct {
 // Byte slices use JSON's base64 encoding so partial UTF-8 and binary output
 // survive arbitrary chunk boundaries.
 type Event struct {
+	Usage     *build.Usage        `json:"usage,omitempty"`
 	File      *delta.File         `json:"file,omitempty"`
 	Shared    *build.SharedResult `json:"shared,omitempty"`
 	Spans     []build.Span        `json:"spans,omitempty"`

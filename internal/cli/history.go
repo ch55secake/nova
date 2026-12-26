@@ -208,6 +208,11 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	}
 	d.field("Sync", duration(r.Sync))
 	d.field("Execution", duration(r.Execution))
+	if u := r.Usage; u != nil && u.Wall > 0 {
+		d.field("Worker setup", duration(u.Setup))
+		d.field("Process", fmt.Sprintf("%s, CPU %s (%.2f cores), max RSS %.1f MiB, memory pressure %t",
+			duration(u.Wall), duration(u.CPU), float64(u.CPU)/float64(u.Wall), float64(u.MaxRSS)/(1<<20), u.Pressure))
+	}
 	d.field("Retrieval", duration(r.Retrieval))
 	if r.Profile {
 		showProfile(d, r)

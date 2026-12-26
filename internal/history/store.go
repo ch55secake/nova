@@ -86,6 +86,10 @@ const schema = `
 	CREATE TABLE IF NOT EXISTS build_profiles (
 		build_id INTEGER PRIMARY KEY, spans TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS build_usage (
+		build_id INTEGER PRIMARY KEY, repository TEXT NOT NULL, usage TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS usage_repository ON build_usage(repository, build_id);
 	CREATE TABLE IF NOT EXISTS shared_results (
 		build_id INTEGER PRIMARY KEY, result TEXT NOT NULL
 	);
@@ -262,6 +266,15 @@ func (s *Store) save(r *build.Run, onFinish func(*sql.Tx, int64) error) error {
 			return err
 		}
 	}
+	if r.Usage != nil && pid == nil {
+		data, err := json.Marshal(r.Usage)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_usage VALUES(?,?,?)`, id, r.RepositoryID, string(data)); err != nil {
+			return err
+		}
+	}
 	if r.Profile && pid == nil {
 		data, err := json.Marshal(r.Spans)
 		if err != nil {
@@ -379,6 +392,15 @@ func (s *Store) Get(id int64) (build.Run, error) {
 			err = nil
 		} else if err == nil {
 			err = json.Unmarshal(attempts, &r.Admissions)
+		}
+	}
+	if err == nil {
+		var data []byte
+		err = s.db.QueryRow(`SELECT usage FROM build_usage WHERE build_id=?`, id).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		} else if err == nil {
+			err = json.Unmarshal(data, &r.Usage)
 		}
 	}
 	if err == nil {

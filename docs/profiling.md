@@ -1,5 +1,13 @@
 # Build profiles
 
+`nova history show ID` separates worker setup from process wall time and
+shows CPU time, average cores, maximum resident set size and memory pressure
+at launch or exit. These are also in `usage` on JSON result events. A
+cache restore without a process has no sample. CPU includes waited children
+where the OS accounts them; max RSS is the OS high-water mark, **not** the
+total resident memory of parallel compilers. Nova stores the sample and
+opaque repository identity locally. Use the adapter below for finer stages.
+
 `nova run --profile -- COMMAND` opts a single command into span collection.
 Find its ID in `nova history` and run `nova history show ID`. The report is
 local and works after the builder disconnects. Queue, sync, execution,

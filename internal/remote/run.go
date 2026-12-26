@@ -335,6 +335,7 @@ func receiveResult(event worker.Event, run *build.Run, diagnostics io.Writer) er
 		return fmt.Errorf("invalid worker exit code %d", event.Code)
 	}
 	run.ExitCode, run.Execution = &event.Code, event.Execution
+	run.Usage = event.Usage
 	run.CacheHit, run.Bench = event.CacheHit, event.Bench
 	if event.Shared != nil {
 		run.Shared = event.Shared

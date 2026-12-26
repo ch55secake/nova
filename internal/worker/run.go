@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
@@ -312,6 +314,8 @@ func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send fu
 			cmd.Env = append(cmd.Environ(), "NOVA_PROFILE="+profile.Name())
 		}
 	}
+	_, pressure := builderMemory()
+	launch := time.Now()
 	if err := cmd.Start(); err != nil {
 		code := 126
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -326,6 +330,18 @@ func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send fu
 	}
 	err := wait(ctx, cmd)
 	result.Execution = time.Since(started)
+	if state := cmd.ProcessState; state != nil {
+		if usage, ok := state.SysUsage().(*syscall.Rusage); ok {
+			rss := usage.Maxrss
+			if runtime.GOOS == "linux" {
+				rss *= 1024
+			}
+			_, after := builderMemory()
+			setup := launch.Sub(started)
+			result.Usage = &build.Usage{Setup: setup, Wall: result.Execution - setup,
+				CPU: state.UserTime() + state.SystemTime(), MaxRSS: rss, Pressure: pressure || after}
+		}
+	}
 	if profile != nil {
 		spans, profileErr := readProfile(profile, result.Execution)
 		if profileErr != nil {
