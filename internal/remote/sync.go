@@ -13,13 +13,12 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
-
 func (s SSH) transferCommand(escapedQuote string) string {
-	if s.SSHConfig == "" {
-		return transferSSH
+	args := s.sshArgs()
+	if s.SSHConfig != "" {
+		args[len(args)-1] = "'" + strings.ReplaceAll(s.SSHConfig, "'", escapedQuote) + "'"
 	}
-	return transferSSH + " -F '" + strings.ReplaceAll(s.SSHConfig, "'", escapedQuote) + "'"
+	return "ssh " + strings.Join(args, " ")
 }
 
 func (s SSH) rsyncSSH() string { return s.transferCommand("''") }

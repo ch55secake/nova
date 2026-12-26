@@ -61,7 +61,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 			defer cancel()
 			builder := c.Builders[n]
 			builder.Fallback = ""
-			client := remote.SSH{Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
+			client := remote.SSH{Multiplex: true, Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
 			d, err := client.Deploy(ctx)
 			if err != nil {
 				_, _ = fmt.Fprintf(diag, "nova: skipping %s: %v\n", n, err)

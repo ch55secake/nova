@@ -103,7 +103,7 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 		defer func() {
 			for name, b := range stages {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				client := remote.SSH{Host: b.Host, Routes: b.Routes, SSHConfig: b.SSHConfig, Stderr: cmd.ErrOrStderr()}
+				client := remote.SSH{Multiplex: true, Host: b.Host, Routes: b.Routes, SSHConfig: b.SSHConfig, Stderr: cmd.ErrOrStderr()}
 				if err := client.ClearGraph(ctx, *p.Source.Graph); err != nil {
 					cmd.PrintErrf("nova: clean intermediate files on %s: %v\n", name, err)
 				}
