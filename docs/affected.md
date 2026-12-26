@@ -23,9 +23,12 @@ includes freezing, discovery, queueing, the runner and cleanup; the compact
 runner summary alone excludes the cost of selection.
 
 The first compatible builder supplies metadata from a private copy of
-the snapshot. The reduced suite runs on that builder using the same
-source bytes. One test runner invocation keeps fixture setup, filters,
-streams and exit status together. Nova reports the selection on stderr.
+the snapshot. The reduced suite runs on that builder in a normal workspace.
+Incremental sync compares the frozen bytes even if you keep editing during
+discovery. The runner uses the usual [Rust cache policy](configuration.md#sharing-rust-dependencies),
+including `--cargo-seed=false` and `--sccache=false`. One runner invocation
+keeps fixture setup, filters, streams and exit status together. Nova reports
+the selection on stderr.
 
 - Go: for `go test ./...` with supported discovery flags, `go list`
   identifies the packages owning changed Go files. Include their transitive

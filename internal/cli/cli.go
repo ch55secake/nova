@@ -252,8 +252,7 @@ func New(version string) *cobra.Command {
 			cmd.Flags().BoolVar(&opts.profile, "profile", false, "collect tool timings for nova history show ID")
 			cmd.Flags().BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 		}
-		cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
-		cmd.Flags().Bool("cargo-seed", false, "seed a fresh Cargo target from an idle linked worktree using copy-on-write")
+		rustFlags(cmd)
 		cmd.Flags().StringVar(&opts.cacheProbe, "artifact-cache", "", "reuse one deterministic file; supply a toolchain fingerprint shell command")
 		cmd.Flags().BoolVar(&opts.sharedCache, "shared-cache", false, "request shared result reuse under user policy")
 		cmd.MarkFlagsMutuallyExclusive("shared-cache", "artifact-cache")

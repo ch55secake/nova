@@ -119,6 +119,7 @@ func affectedCommand(resolve resolver, c *config.Config) *cobra.Command {
 	cmd.Flags().BoolVar(&full, "full", false, "run the original suite without selection")
 	cmd.Flags().BoolVar(&compact, "compact", false, "summarize output and save full streams in history")
 	cmd.Flags().BoolVar(&timings, "timings", false, "report selection and end-to-end wall time")
+	rustFlags(cmd)
 	cmd.Flags().SetInterspersed(false)
 	return cmd
 }

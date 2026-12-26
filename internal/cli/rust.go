@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,8 +15,13 @@ type rustPolicy struct {
 	wrapper, automatic, seed bool
 }
 
+func rustFlags(cmd *cobra.Command) {
+	cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
+	cmd.Flags().Bool("cargo-seed", false, "seed a fresh Cargo target from an idle linked worktree using copy-on-write")
+}
+
 func (opts runOptions) rustCache(cmd *cobra.Command, p *workspace.Project, argv []string) rustPolicy {
-	ordinary := opts.snapshot == nil && opts.lease == nil && !cmd.Flags().Changed("provision") &&
+	ordinary := opts.persistent(p) && !cmd.Flags().Changed("provision") &&
 		opts.cacheProbe == "" && !opts.sharedCache
 	auto := ordinary && rustBuild(p, argv)
 	setting := func(name string, configured *bool) bool {
@@ -76,7 +82,7 @@ func rustBuild(p *workspace.Project, argv []string) bool {
 		if p.Source.ID != "" && !slices.Contains(p.Source.Files, name) {
 			return false
 		}
-		info, err := os.Lstat(filepath.Join(p.Root, name))
+		info, err := os.Lstat(filepath.Join(cmp.Or(p.Source.Snapshot, p.Root), name))
 		if err != nil || !info.Mode().IsRegular() {
 			return false
 		}
