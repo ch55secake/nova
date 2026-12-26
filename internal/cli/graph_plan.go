@@ -29,6 +29,7 @@ type graphTask struct {
 }
 
 type graphPlan struct {
+	Serial  []string
 	Tasks   []graphTask
 	order   []int
 	outputs []string
@@ -45,6 +46,9 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 	}
 	if len(g.Tasks) == 0 {
 		return nil, fmt.Errorf("expected at least one [[tasks]] entry")
+	}
+	if g.Serial != nil && (len(g.Serial) == 0 || g.Serial[0] == "" || strings.ContainsRune(strings.Join(g.Serial, ""), 0)) {
+		return nil, fmt.Errorf("invalid serial check command")
 	}
 	ids := map[string]int{}
 	var owned []string
@@ -94,6 +98,9 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 	}
 	if err := g.resolve(p, ids); err != nil {
 		return nil, err
+	}
+	if len(g.Serial) > 0 && len(g.outputs) > 0 {
+		return nil, fmt.Errorf("adaptive checks cannot publish task outputs; use intermediates")
 	}
 	return &g, nil
 }

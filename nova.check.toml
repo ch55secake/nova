@@ -1,0 +1,18 @@
+serial = ["make", "check"]
+
+[[tasks]]
+id = "build"
+argv = ["make", "build"]
+intermediates = [
+  "internal/remote/assets/nova-worker-darwin-arm64",
+  "internal/remote/assets/nova-worker-linux-amd64",
+]
+
+[[tasks]]
+id = "test"
+depends = ["build"]
+argv = ["make", "test"]
+
+[[tasks]]
+id = "lint"
+argv = ["make", "lint"]
