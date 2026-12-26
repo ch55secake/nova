@@ -80,7 +80,7 @@ func affectedCommand(resolve resolver, c *config.Config) *cobra.Command {
 			// in the builder's usual snapshot cache between previews.
 			disposable := privateProject(p)
 			disposable.Source.Graph = graphSnapshot(p.Source)
-			opts := runOptions{snapshot: disposable, result: &probe, noArtifacts: true}
+			opts := runOptions{snapshot: disposable, result: &probe, noArtifacts: true, tools: []string{args[0]}}
 			if err := opts.runCommand(child, name, b, c.Builders[b.Fallback], a.Probe); err != nil {
 				return fallback("test discovery failed: " + err.Error())
 			}

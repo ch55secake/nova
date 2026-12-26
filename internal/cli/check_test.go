@@ -68,7 +68,8 @@ func TestAdaptiveCheck(t *testing.T) {
 	}
 }
 
-func BenchmarkCheckStrategies(b *testing.B) {
+func benchmarkBuilder(b *testing.B) string {
+	b.Helper()
 	dir := b.TempDir()
 	b.Chdir(b.TempDir())
 	b.Setenv("HOME", dir)
@@ -87,14 +88,22 @@ exec /bin/sh -c "$*"
 `)
 	cfg := filepath.Join(dir, "config.toml")
 	write(cfg, "default_builder='local'\n[builders.local]\nhost='fixture'\nmax_jobs=2\n")
-	write("nova.check.toml", `serial=["sh","-ec","sleep 0.4; echo one; sleep 0.4; echo two"]
+	return cfg
+}
+
+func BenchmarkCheckStrategies(b *testing.B) {
+	cfg := benchmarkBuilder(b)
+	const plan = `serial=["sh","-ec","sleep 0.4; echo one; sleep 0.4; echo two"]
 [[tasks]]
 id="one"
 argv=["sh","-ec","sleep 0.4; echo one"]
 [[tasks]]
 id="two"
 argv=["sh","-ec","sleep 0.4; echo two"]
-`)
+`
+	if err := os.WriteFile("nova.check.toml", []byte(plan), 0600); err != nil {
+		b.Fatal(err)
+	}
 	for _, strategy := range []string{"serial", "parallel"} {
 		b.Run(strategy, func(b *testing.B) {
 			for b.Loop() {
