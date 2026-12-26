@@ -138,6 +138,12 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	return project.Inventory(ctx)
+}
+
+// Inventory completes a freshly inspected project. The caller can begin
+// a read-only worker handshake after validating the project requirements.
+func (project *Project) Inventory(ctx context.Context) (*Project, error) {
 	root, m := project.Root, &project.Source
 	host, err := os.Hostname()
 	if err != nil {

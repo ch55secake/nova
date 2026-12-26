@@ -180,6 +180,16 @@ go test ./internal/cli -run '^$' -bench '^BenchmarkOverflowTrigger$' -benchtime=
 
 ## Worktrees and caches
 
+Ordinary runs overlap file inventory with a read-only SSH greeting.
+The remote shell selects the locally computed worker digest for the
+live platform and checks required tools and the executable checksum.
+The same worker then handles reservation, sync control and execution.
+A miss uses normal deployment. Alternate routes still race read-only
+platform probes. No inventory, reservation or workload starts on a
+failed scan. Provider leases and shared-result requests use dedicated
+deployment. `BenchmarkStandalone` compares warm startup paths over
+loopback SSH without source files.
+
 Key persistent workspaces by client identity, repository and canonical local
 worktree path. For plain directories use the canonical project path. A branch
 switch reuses the workspace; two linked worktrees get separate directories
