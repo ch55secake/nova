@@ -149,6 +149,17 @@ Sync exclusions apply to uploads, so `target/` can still supply artifacts.
 Retrieve files or directories at their project-relative paths, preserve
 permissions and reject paths that escape either root.
 
+For a [single large file](configuration.md#build-artifacts), the worker's
+successful JSON exit event offers the file size, permissions and timestamp.
+After the event's newline the same stream carries a bounded binary index of
+chunk sizes and SHA-256 digests. Both sides find boundaries from the file
+contents using a rolling Gear hash. The client indexes the previous file
+under the destination lock, sends one request marking missing chunks, and
+reads those chunks in order as one DEFLATE stream. If all chunks are local
+it skips the request. The client verifies both reused and received bytes
+while assembling the staged file. Without a file offer it runs rsync into
+the same staging area. Closing stdin releases the reservation in either case.
+
 ## Output and history
 
 In terminal mode, the CLI streams the command's stdout and stderr separately.

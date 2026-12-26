@@ -29,7 +29,8 @@ func TestCancelWaitingForArtifactDestination(t *testing.T) {
 	defer func() { _ = first.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	err = (SSH{}).retrieveInto(ctx, &build.Run{Root: dir}, "src", []string{"target/bundle"}, dir)
+	s := session{req: worker.Request{Artifacts: []string{"target/bundle"}}}
+	err = s.retrieveInto(ctx, &build.Run{Root: dir}, dir, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("second writer did not wait for the first: %v", err)
 	}
@@ -134,6 +135,46 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	}
 	client.VerifyArtifact = nil
 	checkFile("target/out", "changed")
+
+	t.Run("incremental binary", func(t *testing.T) {
+		const path = "target/large binary"
+		const size = 8 << 20
+		const setup = `dd if=/dev/zero of='target/large binary' bs=1048576 count=8 2>/dev/null
+			chmod 755 'target/large binary'
+			touch -t 202501010000 'target/large binary'`
+		if code, err := run(setup, path); err != nil || code != 0 || result.Download.Bytes != size {
+			t.Fatalf("first download: %d, %v, %+v", code, err, result.Download)
+		}
+		file := filepath.Join(root, path)
+		// Change one byte, preserving both size and mtime.
+		const edit = `printf x | dd of='target/large binary' bs=1 seek=4194304 conv=notrunc 2>/dev/null
+			touch -t 202501010000 'target/large binary'`
+		client.VerifyArtifact = func(*os.Root, string) error { return rejected }
+		if _, err := run(edit, path); !errors.Is(err, rejected) {
+			t.Fatalf("accepted rejected binary: %v", err)
+		}
+		client.VerifyArtifact = nil
+		if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, make([]byte, size)) {
+			t.Fatal("failed verification modified the installed binary", err)
+		}
+		if code, err := run("true", path); err != nil || code != 0 {
+			t.Fatalf("delta download: %d, %v", code, err)
+		}
+		want := make([]byte, size)
+		want[size/2] = 'x'
+		if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("incorrect reconstruction", err)
+		}
+		if result.Download.Files != 1 || result.Download.Bytes <= 0 || result.Download.Bytes >= size/2 {
+			t.Fatalf("expected block reuse, got %+v", result.Download)
+		}
+		if info, err := os.Stat(file); err != nil || info.Mode()&0o111 == 0 || result.Artifacts[0].Size != size {
+			t.Fatalf("binary metadata: %v, %v", info, err)
+		}
+		if code, err := run("true", path); err != nil || code != 0 || result.Download != (build.Transfer{}) {
+			t.Fatalf("warm download: %d, %v, %+v", code, err, result.Download)
+		}
+	})
 
 	if _, err := run("ln -s .. outside", "outside/files.json"); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("expected remote symlink rejection, got %v", err)
