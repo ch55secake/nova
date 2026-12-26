@@ -66,6 +66,13 @@ Ctrl+C cancels the command and returns 130.
 in nanoseconds. `upload` and `download` each contain `files` and `bytes`,
 using the same [measurements as history](configuration.md#local-build-history).
 
+When process accounting is available, `usage` includes worker `setup_ns`,
+`process_ns`, `cpu_ns`, `max_rss_bytes` and `memory_pressure`. CPU can
+exceed elapsed time. Maximum RSS is the OS high-water mark, not the sum
+of simultaneous processes. Optional `cargo_seeded` and `sccache_configured`
+indicate a restored private seed and an installed wrapper respectively.
+Neither counts compiler cache hits. See [build profiles](profiling.md).
+
 A complete stream ends with exactly one `result`. Treat EOF without it as
 incomplete, even if output looks successful. CLI syntax errors can fail
 before a build starts.
