@@ -48,6 +48,16 @@ outputs = ["out/result"]
 
 ## Contract
 
+Set `cache = "cargo"` on a Rust task to retain a private dependency seed
+between successful graph runs. This needs a Git root, root manifests and
+lockfile, and copy-on-write support. The key covers the repository, task
+ID, argv, working directory, tools, manifests and toolchain inputs. Only
+eligible external dependency libraries, fingerprints and finalized rustc
+incremental data from `target/debug` persist, under the workspace budget.
+An occupied cache, incompatible inputs or unavailable cloning gives a
+normal cold run. Cargo still runs; a previous output cannot satisfy an
+artifact request. Go already uses its per-user toolchain cache.
+
 - `id` is unique and case-sensitive. Use letters, digits, `_`, `-` and `.`,
   starting with a letter, digit or `_`. `argv` is an exact argument array;
   only an explicit shell interprets shell syntax. `dir` defaults to `.`.

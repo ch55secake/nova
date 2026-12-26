@@ -58,7 +58,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if err := freezeGraph(cmd.Context(), p, stage); err != nil {
 			return fmt.Errorf("snapshot graph: %w", err)
 		}
-		if len(g.Tasks) > 1 {
+		if len(g.Tasks) > 1 || g.Tasks[0].Cache != "" {
 			p.Source.Graph = &workspace.GraphSnapshot{
 				Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+p.Source.ID))),
 				Token: rand.Text(), Count: len(p.Source.Files),
@@ -251,6 +251,11 @@ func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Projec
 	task.Requirements = t.Requirements
 	task.Source.Dir = t.Dir
 	task.Source.Disposable = true
+	if t.Cache == "cargo" {
+		if scope := p.CargoSeedScope(); scope != "" {
+			task.Source.CargoSeed = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("graph:%s:%q:%q", scope, t.ID, t.Argv))))
+		}
+	}
 	var id [32]byte
 	_, _ = rand.Read(id[:])
 	task.Source.ID = fmt.Sprintf("%x", id)

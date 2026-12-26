@@ -22,6 +22,11 @@ const seedMarker = "cargo-seed-v1"
 // Use the files actually synced, including uncommitted dependency changes.
 // Cargo still validates the seeded cache and runs the requested command.
 func cargoSeedKey(ctx context.Context, root string, req Request) string {
+	if req.Source.Graph != nil && req.Source.CargoSeed != "" {
+		// Only a task explicitly requesting a private compiler cache can
+		// use this path. Its command and task ID are already in the scope.
+		req.Source.Disposable, req.TrackWorkspace = false, true
+	}
 	m := req.Source
 	if m.CargoSeed == "" || !m.Git || m.Head == "" || m.Disposable || req.Shared != nil ||
 		m.CacheProbe != "" || req.Bench != nil || !req.TrackWorkspace {
@@ -158,6 +163,51 @@ func installSeed(ctx context.Context, root, src string, freeGiB int64) bool {
 		}
 	}
 	return ctx.Err() == nil && os.Rename(stage, filepath.Join(root, "target")) == nil
+}
+
+// Store only the same allowlist as ordinary seeding, never an entire
+// successful task directory. An optional cache must never delay another job.
+func graphSeed(ctx context.Context, root, key string, freeGiB int64, save bool) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || key == "" || ctx.Err() != nil {
+		return false
+	}
+	dir := filepath.Join(home, ".nova", "workspaces", key)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return false
+	}
+	lock, err := tryLock(filepath.Join(dir, "0.lock"))
+	if err != nil || lock == nil {
+		return false
+	}
+	defer func() { _ = lock.Close() }()
+	cache := filepath.Join(dir, "src")
+	if !save {
+		if _, err := os.Lstat(filepath.Join(root, "target")); !os.IsNotExist(err) || !realDirs(cache, "target", "debug") {
+			return false
+		}
+		return installSeed(ctx, root, filepath.Join(cache, "target", "debug"), freeGiB)
+	}
+	if !realDirs(root, "target", "debug", ".fingerprint") {
+		return false
+	}
+	tmp, err := os.MkdirTemp(dir, ".cache-")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := cloneCargo(ctx, filepath.Join(root, "target/debug"), filepath.Join(tmp, "target/debug"), filepath.Join(root, "Cargo.lock")); err != nil {
+		return false
+	}
+	if freeGiB > 0 {
+		if free, err := available(dir); err != nil || free < freeGiB<<30 {
+			return false
+		}
+	}
+	if ctx.Err() != nil || os.WriteFile(filepath.Join(dir, "files.json"), []byte("[]"), 0600) != nil || os.RemoveAll(cache) != nil {
+		return false
+	}
+	return os.Rename(tmp, cache) == nil
 }
 
 func realDirs(root string, dirs ...string) bool {
