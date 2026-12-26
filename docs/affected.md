@@ -18,6 +18,9 @@ range. Nova compares its frozen inventory to that tree, including staged,
 unstaged and new non-ignored files as they appear on disk. `--plan` prints
 the proposed command or the reason to run everything. It may run metadata
 queries on a builder, never the test command. `--full` bypasses discovery.
+Compare `--timings` with `--timings --full` on the same edit. The total
+includes freezing, discovery, queueing, the runner and cleanup; the compact
+runner summary alone excludes the cost of selection.
 
 The first compatible builder supplies metadata from a private copy of
 the snapshot. The reduced suite runs on that builder using the same

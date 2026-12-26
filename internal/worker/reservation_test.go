@@ -179,3 +179,59 @@ func BenchmarkAdmissionOrder(b *testing.B) {
 		b.ReportMetric(waits[(len(waits)*p-1)/100].Seconds()*1000, fmt.Sprintf("p%d-ms", p))
 	}
 }
+
+// Hold both normal slots for 200 ms, then measure the queue experienced by
+// ten simultaneous 20 ms commands. Replay the same admission decisions and
+// locks on every host without relying on the benchmark machine's capacity.
+func BenchmarkLightAdmission(b *testing.B) {
+	const short = 10
+	capacity := func() Capacity { return Capacity{CPUs: 10, Memory: 16 << 30} }
+	slots := b.TempDir()
+	var worktrees [short + 2]string
+	for i := range worktrees {
+		worktrees[i] = b.TempDir()
+	}
+	for _, light := range []bool{false, true} {
+		b.Run(fmt.Sprintf("light=%t", light), func(b *testing.B) {
+			var waits []time.Duration
+			for b.Loop() {
+				// One admission gate, no polling delay. At each completion the
+				// oldest waiting request is the next to try the freed slot.
+				finished := make(chan *reservation, len(worktrees))
+				active := 0
+				start := time.Now()
+				for i, dir := range worktrees {
+					q := waiter{queueRequest: queueRequest{Worktree: dir, Light: light && i >= 2}}
+					for {
+						r, _, err := q.admit(slots, capacity)
+						if err != nil || (r == nil && active == 0) {
+							q.leave()
+							b.Fatalf("admission stalled: %v", err)
+						}
+						if r == nil {
+							(<-finished).release()
+							active--
+							continue
+						}
+						q.leave()
+						work := 200 * time.Millisecond
+						if i >= 2 {
+							waits = append(waits, time.Since(start))
+							work = 20 * time.Millisecond
+						}
+						active++
+						time.AfterFunc(work, func() { finished <- r })
+						break
+					}
+				}
+				for range active {
+					(<-finished).release()
+				}
+			}
+			slices.Sort(waits)
+			for _, p := range []int{50, 95} {
+				b.ReportMetric(waits[(len(waits)*p-1)/100].Seconds()*1000, fmt.Sprintf("p%d-queue-ms", p))
+			}
+		})
+	}
+}

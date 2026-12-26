@@ -85,6 +85,33 @@ For the pre-change control copy `internal/worker/profile_test.go` to the
 base revision, remove the `req.Profile` assignment and select
 `-bench '^BenchmarkProfile$/off'`.
 
+## Feedback benchmarks
+
+Run these on any supported builder. The CLI and transport benchmarks use
+the embedded worker and loopback SSH fixtures, with no registered fleet
+inside the benchmark. Build the workers in the same workspace as the tests.
+
+```sh
+nova run -- sh -c 'make workers && go test ./internal/remote ./internal/cli -p 1 -run "^$" -bench "^Benchmark(Standalone|GraphSnapshots|CheckStrategies|AffectedFeedback)$" -benchtime=3x -count=3'
+nova go test ./internal/worker -run '^$' -bench '^BenchmarkLightAdmission$' -benchtime=3x -count=3
+```
+
+- `Standalone` compares separate and combined worker startup for `true`.
+  `GraphSnapshots` reports bytes uploaded per five-task batch; the first
+  shared run populates the snapshot, subsequent runs reuse unchanged files.
+- `CheckStrategies` runs two independent 400 ms tasks. Compare with a real
+  project using `nova check --strategy serial --timings` and
+  `nova check --strategy parallel --timings`. Include duplicated compilation
+  and cleanup; a faster individual task need not shorten the check.
+- `AffectedFeedback` edits one library used by one of twelve Python tests.
+  Both modes run the changed case. The reduced mode includes discovery.
+  Compare with `nova affected --timings -- go test -count=1 ./...` and
+  `nova affected --timings --full -- go test -count=1 ./...` on one edit.
+- `LightAdmission` compares the same ten 20 ms requests with and without
+  lightweight eligibility behind two 200 ms reservations. It exercises
+  real slot and replica locks with a fixed ten-CPU, 16 GiB capacity and
+  immediate wakeups. Queue percentiles exclude SSH and client history.
+
 ## Baseline, 2026-12-16
 
 Medians in seconds across three rounds, with unrelated work on the fleet.
