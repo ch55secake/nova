@@ -27,6 +27,9 @@ func (s SSH) rsyncSSH() string { return s.transferCommand("''") }
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
 	files := req.Source.Files
+	if g := req.Source.Graph; g != nil && (g.Count < 0 || g.Count > len(files) || req.Source.Snapshot == "") {
+		return fmt.Errorf("invalid frozen inventory for %s", s.Host)
+	}
 	compare := s.hint.Generation != "" && req.Source.Snapshot == "" && len(files) > 0 && len(files) <= workspace.MaxCompareFiles
 	if err := s.enc.Encode(worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}); err != nil {
 		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
@@ -34,6 +37,9 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	var ready worker.Ready
 	if err := s.dec.Decode(&ready); err != nil {
 		return fmt.Errorf("reserve workspace on %s: %w", s.Host, err)
+	}
+	if ready.GraphHit && req.Source.Graph == nil {
+		return fmt.Errorf("unexpected graph snapshot from %s", s.Host)
 	}
 	if ready.Replica < 0 || ready.Replica >= ready.MaxJobs || (req.MaxJobs != 0 && ready.MaxJobs != req.MaxJobs) {
 		return fmt.Errorf("invalid workspace reservation from %s: replica %d, limit %d", s.Host, ready.Replica, ready.MaxJobs)
@@ -57,7 +63,17 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 		}
 		files = workspace.ChangedSources(files, local, sums)
 	}
-	dest := s.Host + ":" + req.Source.Path() + "/"
+	path := req.Source.Path()
+	if graph := req.Source.Graph; graph != nil {
+		if err := s.upload(ctx, run, files[graph.Count:], path); err != nil {
+			return err
+		}
+		files, path = files[:graph.Count], graph.Path()
+		if ready.GraphHit {
+			files = nil
+		}
+	}
+	dest := s.Host + ":" + path + "/"
 	if ready.NeedGit {
 		// Use a private ref on the builder, never a configured Git remote.
 		// Git negotiates missing objects, including unpublished local commits.
@@ -71,11 +87,23 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 			return fmt.Errorf("transfer Git objects to %s: %w", s.Host, err)
 		}
 	}
-	if len(req.Source.Blobs) > 0 {
-		if err := s.sendBlobs(ctx, run.Root); err != nil {
+	if len(req.Source.Blobs) > 0 && !ready.GraphHit {
+		if err := s.sendBlobs(ctx, run.Root, path); err != nil {
 			return err
 		}
 	}
+	if err := s.upload(ctx, run, files, path); err != nil {
+		return err
+	}
+	if err := s.enc.Encode(worker.Start{Synced: true}); err != nil {
+		return fmt.Errorf("start command on %s: %w", s.Host, err)
+	}
+	return nil
+}
+
+func (s *session) upload(ctx context.Context, run *build.Run, files []string, path string) error {
+	req := &s.req
+	dest := s.Host + ":" + path + "/"
 	// macOS openrsync follows symlinks when reading --files-from and fails
 	// on dangling targets. Pass relative paths directly in bounded batches.
 	// -c catches same-size edits within one timestamp tick.
@@ -101,15 +129,12 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 			return fmt.Errorf("sync files to %s: %w", s.Host, err)
 		}
 	}
-	if err := s.enc.Encode(worker.Start{Synced: true}); err != nil {
-		return fmt.Errorf("start command on %s: %w", s.Host, err)
-	}
 	return nil
 }
 
 // Stream staged blobs directly to the reserved replica. They need not match
 // the working files, and may be too large to buffer in the JSON protocol.
-func (s *session) sendBlobs(ctx context.Context, root string) error {
+func (s *session) sendBlobs(ctx context.Context, root, path string) error {
 	src := s.req.Source
 	pack := exec.CommandContext(ctx, "git", "pack-objects", "--stdout", "--quiet")
 	pack.Dir = root
@@ -122,7 +147,7 @@ func (s *session) sendBlobs(ctx context.Context, root string) error {
 	if err := pack.Start(); err != nil {
 		return fmt.Errorf("pack staged Git objects: %w", err)
 	}
-	unpack := s.Command(ctx, "git -C "+src.Path()+" unpack-objects -q")
+	unpack := s.Command(ctx, "git -C "+path+" unpack-objects -q")
 	unpack.Stdin = pipe
 	err = unpack.Run()
 	_ = pipe.Close()

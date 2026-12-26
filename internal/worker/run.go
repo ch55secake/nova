@@ -176,18 +176,60 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 		// leave this replica advertised as a successful seed.
 		_ = os.Remove(filepath.Join(filepath.Dir(root), seedMarker))
 	}
-	ready, err := prepare(ctx, root, req.Source)
+	if err := synchronize(ctx, home, root, req.Source, enc, synced, compare, Ready{
+		Root: root, Queue: waited, Generation: marker, Replica: r.replica, MaxJobs: r.limit,
+	}); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return execute(ctx, cancel, func(e Event) error {
+		if e.Type == "exit" && e.Code == 0 && len(req.Artifacts) == 1 {
+			return sendFile(ctx, root, req.Artifacts[0], e, out, fetch)
+		}
+		return enc.Encode(e)
+	}, root, req)
+}
+
+func synchronize(ctx context.Context, home, root string, src workspace.Manifest, enc *json.Encoder, synced <-chan struct{}, compare bool, ready Ready) error {
+	base := root
+	var prep Ready
+	var err error
+	if g := src.Graph; g != nil {
+		if g.Count > len(src.Files) {
+			return errors.New("invalid graph inventory")
+		}
+		if g.Count != len(src.Files) {
+			if err := os.MkdirAll(root, 0700); err != nil {
+				return err
+			}
+		}
+		base = filepath.Join(home, g.Path())
+		lock, err := lockSnapshot(ctx, filepath.Dir(base))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = lock.Close() }()
+		prep, err = prepareSnapshot(ctx, base, src)
+		if err != nil {
+			return fmt.Errorf("prepare snapshot: %w", err)
+		}
+	} else {
+		prep, err = prepare(ctx, root, src)
+	}
 	if err != nil {
 		return fmt.Errorf("prepare workspace: %w", err)
 	}
-	ready.Root, ready.Queue = root, waited
-	ready.Generation = marker
-	ready.Replica, ready.MaxJobs = r.replica, r.limit
+	ready.NeedGit, ready.GraphHit = prep.NeedGit, prep.GraphHit
 	if err := enc.Encode(ready); err != nil {
 		return err
 	}
 	if compare {
-		if err := enc.Encode(workspace.SourceChecksums(ctx, root, req.Source.Files)); err != nil {
+		if err := enc.Encode(workspace.SourceChecksums(ctx, root, src.Files)); err != nil {
 			return err
 		}
 	}
@@ -196,17 +238,22 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 		return nil
 	case <-synced:
 	}
-	if req.Source.Git {
-		if err := setHead(ctx, root, req.Source.Head, req.Source.Index); err != nil {
+	if src.Git && !ready.GraphHit {
+		if err := setHead(ctx, base, src.Head, src.Index); err != nil {
 			return fmt.Errorf("set workspace revision: %w", err)
 		}
 	}
-	return execute(ctx, cancel, func(e Event) error {
-		if e.Type == "exit" && e.Code == 0 && len(req.Artifacts) == 1 {
-			return sendFile(ctx, root, req.Artifacts[0], e, out, fetch)
+	if g := src.Graph; g != nil {
+		if !ready.GraphHit {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(base), graphMarker), []byte(g.Token), 0600); err != nil {
+				return err
+			}
 		}
-		return enc.Encode(e)
-	}, root, req)
+		if err := copyTree(ctx, base, root); err != nil {
+			return fmt.Errorf("clone task snapshot: %w", err)
+		}
+	}
+	return nil
 }
 
 func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) error, root string, req Request) error {

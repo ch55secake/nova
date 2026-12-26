@@ -136,6 +136,9 @@ func TestExecution(t *testing.T) {
 	t.Run("incremental sources", func(t *testing.T) {
 		testIncrementalSources(t, client, d)
 	})
+	t.Run("graph snapshots", func(t *testing.T) {
+		testGraphSnapshots(t, client, d)
+	})
 	t.Run("overlapping builds", func(t *testing.T) {
 		testOverlappingBuilds(t, client, d)
 	})

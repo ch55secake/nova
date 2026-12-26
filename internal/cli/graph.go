@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -56,6 +57,12 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		defer func() { _ = os.RemoveAll(stage) }()
 		if err := freezeGraph(cmd.Context(), p, stage); err != nil {
 			return fmt.Errorf("snapshot graph: %w", err)
+		}
+		if len(g.Tasks) > 1 {
+			p.Source.Graph = &workspace.GraphSnapshot{
+				Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+p.Source.ID))),
+				Token: rand.Text(), Count: len(p.Source.Files),
+			}
 		}
 		hosts := make(map[int][]shardHost)
 		cache := make(map[string][]shardHost)

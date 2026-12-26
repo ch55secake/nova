@@ -9,7 +9,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 18
+const Protocol = 19
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -68,6 +68,7 @@ type Prepare struct {
 // Ready is sent only once the reservation is held and the workspace is
 // prepared. The worker waits for explicit confirmation before execution.
 type Ready struct {
+	GraphHit   bool          `json:"graph_hit,omitempty"`
 	Generation string        `json:"generation,omitempty"`
 	Root       string        `json:"root"`
 	Replica    int           `json:"replica"`

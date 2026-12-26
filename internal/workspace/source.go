@@ -19,18 +19,31 @@ import (
 // Manifest is the source inventory for one invocation. Only the opaque ID,
 // never the client's absolute paths, is used to name remote directories.
 type Manifest struct {
-	Snapshot   string   `json:"-"` // private graph file tree; Git objects still come from the checkout
-	Disposable bool     `json:"disposable,omitempty"`
-	CacheProbe string   `json:"cache_probe,omitempty"`
-	ID         string   `json:"id"`
-	Dir        string   `json:"dir"`
-	Git        bool     `json:"git"`
-	Head       string   `json:"head,omitempty"`
-	Sccache    bool     `json:"sccache,omitempty"`
-	CargoSeed  string   `json:"cargo_seed,omitempty"` // opaque scope shared by linked worktrees
-	Files      []string `json:"-"`                    // sent only after choosing a builder
-	Index      *string  `json:"-"`                    // nil uses HEAD; empty means an empty index
-	Blobs      []string `json:"-"`                    // staged objects absent from the HEAD transfer
+	Graph      *GraphSnapshot `json:"graph,omitempty"`
+	Snapshot   string         `json:"-"` // private graph file tree; Git objects still come from the checkout
+	Disposable bool           `json:"disposable,omitempty"`
+	CacheProbe string         `json:"cache_probe,omitempty"`
+	ID         string         `json:"id"`
+	Dir        string         `json:"dir"`
+	Git        bool           `json:"git"`
+	Head       string         `json:"head,omitempty"`
+	Sccache    bool           `json:"sccache,omitempty"`
+	CargoSeed  string         `json:"cargo_seed,omitempty"` // opaque scope shared by linked worktrees
+	Files      []string       `json:"-"`                    // sent only after choosing a builder
+	Index      *string        `json:"-"`                    // nil uses HEAD; empty means an empty index
+	Blobs      []string       `json:"-"`                    // staged objects absent from the HEAD transfer
+}
+
+// A graph has one stable transfer destination per worktree and a fresh
+// token per frozen inventory. Direct dependency outputs follow the prefix.
+type GraphSnapshot struct {
+	Base  string
+	Token string
+	Count int
+}
+
+func (g GraphSnapshot) Path() string {
+	return Manifest{ID: g.Base}.Path()
 }
 
 func (m Manifest) Path() string {
