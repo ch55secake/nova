@@ -126,6 +126,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 		run.RepositoryName = project.RepositoryName
 		run.TrackWorkspace = opts.snapshot == nil && opts.lease == nil && run.Bench == nil
 		project.Source.Sccache = run.Bench == nil && useSccache(cmd, project)
+		if run.TrackWorkspace && opts.useCargoSeed(cmd, project) {
+			project.Source.CargoSeed = project.CargoSeedScope()
+		}
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
 		outputs, requirements, err := opts.workload(project, argv)
 		if err != nil {
@@ -191,6 +194,17 @@ func useSccache(cmd *cobra.Command, project *workspace.Project) bool {
 		return value
 	}
 	return project.Source.Sccache
+}
+
+func (opts runOptions) useCargoSeed(cmd *cobra.Command, project *workspace.Project) bool {
+	if cmd.Flags().Lookup("cargo-seed") == nil || cmd.Flags().Changed("provision") || opts.cacheProbe != "" || opts.sharedCache {
+		return false
+	}
+	if cmd.Flags().Changed("cargo-seed") {
+		value, _ := cmd.Flags().GetBool("cargo-seed")
+		return value
+	}
+	return project.Cache.CargoSeed
 }
 
 func fallbackName(builder config.Builder, outputs []string) string {

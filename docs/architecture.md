@@ -111,8 +111,12 @@ Index flags such as intent-to-add, submodules and Git LFS handling are outside t
 
 Keep Rust `target/` and installed project dependencies local to each remote
 worktree. Let Cargo and Go share their normal per-user download caches and
-Go build cache. This avoids making unrelated Rust builds contend for one
-target directory.
+Go build cache. With [Cargo seeding](configuration.md#seeding-a-new-cargo-target)
+enabled, the selected worker can populate a missing target after sync. It
+takes an idle donor's replica lock without waiting, rechecks compatibility,
+then clones cache files into a staging directory. A single rename publishes
+the private target. The worker releases the donor lock before starting the
+command; each workspace keeps independent build locks.
 
 ## Project configuration and artifacts
 

@@ -8,7 +8,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 14
+const Protocol = 15
 
 type Hello struct {
 	Protocol int      `json:"protocol"`

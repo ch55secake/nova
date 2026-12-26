@@ -169,8 +169,13 @@ func (report *StorageReport) collect(ctx context.Context, base string, req Stora
 	return nil
 }
 
-func (item *StorageEntry) inspect(base string, needed, apply bool) error {
-	match := replicaName.FindStringSubmatch(item.ID)
+// Collectors and seed readers must contend with the same lock as the
+// reservation, including for replicas whose locks live in the primary.
+func lockReplica(base, id string) (*os.File, error) {
+	match := replicaName.FindStringSubmatch(id)
+	if match == nil {
+		return nil, nil
+	}
 	index := match[2]
 	if index == "" {
 		index = "0"
@@ -178,10 +183,13 @@ func (item *StorageEntry) inspect(base string, needed, apply bool) error {
 	primary := filepath.Join(base, match[1])
 	st, err := os.Lstat(primary)
 	if err != nil || !st.IsDir() {
-		item.Busy = true
-		return nil
+		return nil, nil
 	}
-	lock, err := tryLock(filepath.Join(primary, index+".lock"))
+	return tryLock(filepath.Join(primary, index+".lock"))
+}
+
+func (item *StorageEntry) inspect(base string, needed, apply bool) error {
+	lock, err := lockReplica(base, item.ID)
 	if err != nil {
 		return err
 	}
@@ -193,7 +201,7 @@ func (item *StorageEntry) inspect(base string, needed, apply bool) error {
 	root := filepath.Join(base, item.ID)
 	meta := filepath.Join(root, "files.json")
 	// A new build may have started and finished since the inventory scan.
-	st, err = os.Lstat(meta)
+	st, err := os.Lstat(meta)
 	if err != nil {
 		return err
 	}
@@ -208,8 +216,10 @@ func (item *StorageEntry) inspect(base string, needed, apply bool) error {
 	if err := os.RemoveAll(filepath.Join(root, "src")); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(root, "generation")); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, marker := range []string{"generation", seedMarker} {
+		if err := os.Remove(filepath.Join(root, marker)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return os.Remove(meta)
 }

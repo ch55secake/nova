@@ -96,6 +96,12 @@ max_mib=50`, filepath.Join(home, "provider"), filepath.Join(home, "provider"), c
 	}
 	check([]string{"--", "make", "build"}, "local (no opt-in)")
 	check([]string{"--run", "--", "make", "build"}, "remote (explicit nova run)", "Primary: first", "platform unknown", "Fallback: second")
+	check([]string{"--cargo-seed", "--", "cargo", "test"}, "Cargo seed: copy-on-write requested")
+	write(filepath.Join(repo, "nova.toml"), "[cache]\ncargo_seed = true\n")
+	check([]string{"--", "nix", "develop", "-c", "cargo", "build"}, "Cargo seed: copy-on-write requested")
+	if got, err := run(path, "explain", "--cargo-seed=false", "--", "cargo", "test"); err != nil || strings.Contains(got, "Cargo seed:") {
+		t.Fatalf("seed override: %s: %v", got, err)
+	}
 	write(filepath.Join(repo, "nova.toml"), `[requirements]
 platform="linux/amd64"
 tools=["git"]
