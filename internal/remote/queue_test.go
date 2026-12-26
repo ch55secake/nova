@@ -71,7 +71,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			t.Fatalf("next job: %d, %v, %s", code, err, run.Builder)
 		}
 		want := build.Admission{Builder: "primary", Status: "reserved", Limit: 1, Used: 1, Reason: "capacity"}
-		if len(run.Admissions) != 2 || run.Admissions[0] != want || run.Admissions[1] != (build.Admission{Builder: "alternate", Status: "unavailable"}) {
+		if len(run.Admissions) != 2 || run.Admissions[0] != want || run.Admissions[1] != (build.Admission{Builder: "alternate", Status: "unavailable", Failure: "required tools"}) {
 			t.Fatalf("unexpected admission records: %+v", run.Admissions)
 		}
 		if paths, err := filepath.Glob(tickets); err != nil || len(paths) != 0 {

@@ -394,6 +394,15 @@ restrict inbound access to your public IPv4 address. The default idle
 timeout is two hours. Override `idle_timeout` under `[providers.boat]`
 in user policy if needed.
 
+`warm` means SSH, Git and rsync are available. For a direct `nix` command
+or a declared Nix tool, Nova also checks Nix before offering the Linux
+VM. If missing, it verifies the pinned x86_64 Linux release and installs
+it once per VM in single-user mode (using `sudo` only to create `/nix`).
+Flakes and `nix-command` are enabled for that request. Shell wrappers
+can declare `--requires nix`. The first download and cold flake
+dependencies can take time. A setup failure leaves permanent reservations
+live; `nova history show ID` reports the failed admission stage.
+
 If you already use the [Python adapter](../contrib/providers/boat.py),
 successful login switches `boat` to the native provider, preserving the
 configured idle timeout and autoscaling settings. Nova records the choice

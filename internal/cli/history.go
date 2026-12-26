@@ -204,6 +204,9 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 		} else if a.Limit > 0 {
 			detail += fmt.Sprintf(" (limit %d)", a.Limit)
 		}
+		if a.Failure != "" {
+			detail += "; failed at " + a.Failure
+		}
 		d.field("Admission", a.Builder+": "+detail)
 	}
 	d.field("Sync", duration(r.Sync))

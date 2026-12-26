@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -376,6 +377,23 @@ func (s *Store) Get(id int64) (build.Run, error) {
 			err = nil
 		} else if err == nil {
 			err = json.Unmarshal(attempts, &r.Admissions)
+		}
+	}
+	if err == nil {
+		// A failed lease can leave no SSH candidate at all. The pressure
+		// row distinguishes these failures from worker rejections.
+		var provider, stage string
+		err = s.db.QueryRow(`SELECT provider,CASE
+			WHEN reason='warm' OR provision_ns>0 THEN 'provider handoff'
+			WHEN start_ns IS NOT NULL THEN 'provider start'
+			ELSE 'provider preflight' END
+			FROM pressure WHERE build_id=? AND outcome='failed'`, id).Scan(&provider, &stage)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		} else if err == nil && !slices.ContainsFunc(r.Admissions, func(a build.Admission) bool {
+			return a.Builder == "ephemeral:"+provider
+		}) {
+			r.Admissions = append(r.Admissions, build.Admission{Builder: "ephemeral:" + provider, Status: "no offer", Failure: stage})
 		}
 	}
 	if err == nil {

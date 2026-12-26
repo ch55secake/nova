@@ -261,8 +261,8 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 		stop()
 		<-done
 		_, _ = io.Copy(p.diag, &warnings)
-		if p.beforeCreate != nil && ctx.Err() != nil {
-			// A losing speculative reservation must not extend idle lifetime.
+		if p.beforeCreate != nil && (ctx.Err() != nil || result != nil) {
+			// Losing or incompatible reservations must not extend idle lifetime.
 			_ = use.Close()
 			return
 		}
@@ -289,6 +289,7 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 	}()
 	builder := config.Builder{Host: s.Host, Routes: p.policy.Routes[s.Host]}
 	if p.BoatClientID != "" {
+		builder.NativeBoat = true
 		builder.SSHConfig = p.boat().SSHConfig(s.ID)
 	}
 	return execute(builder)
