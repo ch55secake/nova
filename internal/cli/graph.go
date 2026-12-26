@@ -80,10 +80,7 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 			return fmt.Errorf("snapshot graph: %w", err)
 		}
 		if len(g.Tasks) > 1 || g.Tasks[0].Cache != "" {
-			p.Source.Graph = &workspace.GraphSnapshot{
-				Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+p.Source.ID))),
-				Token: rand.Text(), Count: len(p.Source.Files),
-			}
+			p.Source.Graph = graphSnapshot(p.Source)
 		}
 		hosts := make(map[int][]shardHost)
 		cache := make(map[string][]shardHost)
@@ -288,20 +285,32 @@ func copySource(root *os.Root, name, dest string, mode os.FileMode) error {
 	return closeErr
 }
 
-func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Project {
+func graphSnapshot(m workspace.Manifest) *workspace.GraphSnapshot {
+	return &workspace.GraphSnapshot{
+		Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+m.ID))),
+		Token: rand.Text(), Count: len(m.Files),
+	}
+}
+
+func privateProject(p *workspace.Project) *workspace.Project {
 	task := *p
+	task.Source.Disposable = true
+	var id [32]byte
+	_, _ = rand.Read(id[:])
+	task.Source.ID = fmt.Sprintf("%x", id)
+	task.Source.Files = slices.Clip(p.Source.Files)
+	return &task
+}
+
+func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Project {
+	task := privateProject(p)
 	task.Requirements = t.Requirements
 	task.Source.Dir = t.Dir
-	task.Source.Disposable = true
 	if t.Cache == "cargo" {
 		if scope := p.CargoSeedScope(); scope != "" {
 			task.Source.CargoSeed = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("graph:%s:%q:%q", scope, t.ID, t.Argv))))
 		}
 	}
-	var id [32]byte
-	_, _ = rand.Read(id[:])
-	task.Source.ID = fmt.Sprintf("%x", id)
-	task.Source.Files = slices.Clip(p.Source.Files)
 	if p.Source.Graph != nil {
 		graph := *p.Source.Graph
 		graph.Give = t.Intermediates
@@ -313,5 +322,5 @@ func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Projec
 	for _, j := range t.deps {
 		task.Source.Files = append(task.Source.Files, g.Tasks[j].Outputs...)
 	}
-	return &task
+	return task
 }

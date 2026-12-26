@@ -101,6 +101,9 @@ Use `nova run --profile -- COMMAND` and `nova history show ID` to inspect
 
 For builds with explicit dependencies, preview a [task graph](docs/graphs.md)
 offline with `nova graph --explain`, then run it with `nova graph`.
+`nova check` compares a project's declared serial and parallel checks.
+Use `nova affected --plan -- go test ./...` to preview
+[tests affected by an edit](docs/affected.md).
 
 [Configuration](docs/configuration.md) · [JSON events](docs/events.md) ·
 [Architecture](docs/architecture.md) ·
