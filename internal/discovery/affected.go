@@ -30,15 +30,19 @@ func Affected(argv, changed []string) *Impact {
 	if len(args) > 3 && slices.Equal(args[:3], []string{"nix", "develop", "-c"}) {
 		args = args[3:]
 	}
-	if len(args) < 2 || args[1] != "test" {
+	if len(args) == 0 {
 		return nil
 	}
 	var a *Impact
-	switch args[0] {
-	case "go":
+	switch {
+	case len(args) >= 2 && args[0] == "go" && args[1] == "test":
 		a = affectedGo(args, changed)
-	case "cargo":
+	case len(args) >= 2 && args[0] == "cargo" && args[1] == "test":
 		a = affectedCargo(args, changed)
+	case args[0] == "jest":
+		a = affectedJest(args, changed)
+	case args[0] == "pytest" || args[0] == "python" || args[0] == "python3":
+		a = affectedPython(args, changed)
 	}
 	if a == nil || len(args) == len(argv) {
 		return a

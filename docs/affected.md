@@ -8,6 +8,9 @@ nova affected --plan -- go test ./...
 nova affected -- go test -race -count=1 ./...
 nova affected --base origin/main -- cargo test --locked --workspace
 nova affected --full -- cargo test --locked --workspace
+nova affected -- pytest -q tests
+nova affected -- python3 -m unittest discover -s tests -p 'test_*.py'
+nova affected -- jest --runInBand
 ```
 
 The default base is `HEAD`. `--base` accepts a Git commit or ref, not a
@@ -29,8 +32,21 @@ streams and exit status together. Nova reports the selection on stderr.
   files must be under a crate's `src`, `tests`, `examples` or `benches`.
   A single changed `tests/NAME.rs` can narrow
   `cargo test --locked -p PACKAGE --tests --no-fail-fast` to its harness.
-- Both support a `nix develop -c` prefix. Arguments after the Cargo `--`
-  separator stay with the native runner.
+  Arguments after the Cargo `--` separator stay with the native runner.
+- Python: for one `.py` edit, use an isolated Python 3 AST scan to follow
+  reverse imports without loading project modules. Imports with the same
+  component name are included conservatively. `pytest` and `python3 -m pytest`
+  support conventional layouts with default discovery and no local runner
+  configuration or `conftest.py`. `unittest discover -s DIR -p PATTERN`
+  can narrow a conventional pattern to one test file in `DIR`. Shared
+  package setup, detected dynamic imports and parse errors keep the suite.
+- TypeScript: for one `.ts` or `.tsx` edit, `jest` uses its own
+  `--listTests --json --findRelatedTests` resolver, then runs the discovered
+  paths together. Use a `jest` executable available in the builder environment.
+  Empty lists, configuration, declarations and setup edits keep the suite.
+
+All adapters support a `nix develop -c` prefix. Tools and configuration for
+the probe must be available without an existing workspace's build products.
 
 Missing or oversized metadata, unsupported arguments, unknown owners, no
 changes, deletions, renames, mode or link changes, shared configuration,
