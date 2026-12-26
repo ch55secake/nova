@@ -17,6 +17,40 @@ func TestAdmissionOrder(t *testing.T) {
 	}
 }
 
+func TestLightAdmission(t *testing.T) {
+	slots := t.TempDir()
+	c := Capacity{CPUs: 10, Memory: 16 << 30}
+	auto := func() Capacity { return c }
+	for range 2 {
+		r, err := reserve(t.Context(), slots, t.TempDir(), 2, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.release()
+	}
+	q := waiter{queueRequest: queueRequest{Worktree: t.TempDir(), Light: true}}
+	defer q.leave()
+	r, _, err := q.admit(slots, auto)
+	if err != nil || r == nil || r.limit != 3 {
+		t.Fatalf("unused capacity: %+v %v", r, err)
+	}
+	r.release()
+	c.Pressure = true
+	if r, info, err := q.admit(slots, auto); err != nil || r != nil || info.Limit != 1 {
+		t.Fatalf("pressure: %+v %v", info, err)
+	}
+	q.leave()
+	c.Pressure = false
+	older := waiter{queueRequest: queueRequest{Worktree: t.TempDir()}}
+	defer older.leave()
+	if r, _, err := older.admit(slots, auto); err != nil || r != nil {
+		t.Fatal("unexpected full-size admission")
+	}
+	if r, info, err := q.admit(slots, auto); err != nil || r != nil || info.Reason != "earlier request" {
+		t.Fatalf("starved earlier job: %+v %v", info, err)
+	}
+}
+
 func TestAdmissionEligibility(t *testing.T) {
 	for _, reason := range []string{"capacity", "workspace"} {
 		t.Run(reason, func(t *testing.T) {

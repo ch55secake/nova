@@ -130,7 +130,11 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	}
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func(info QueueInfo) error {
+	request := queueRequest{Worktree: dir, MaxJobs: req.MaxJobs}
+	if req.MaxJobs == 0 && !req.Fallback && req.Light.Generation != "" && req.Light.Tools != "" {
+		request.Light = req.Light.Tools == toolIdentity(req) && req.Light.Generation == generation(dir, false)
+	}
+	r, err := reserveRequest(ctx, filepath.Join(home, ".nova", "slots"), request, func(info QueueInfo) error {
 		offer.Queue = info
 		return sendOffer(Busy, dir)
 	})

@@ -169,6 +169,7 @@ type session struct {
 
 func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*session, error) {
 	req.Storage = s.Storage
+	req.Light = s.Light
 	if c := s.reuse; c != nil {
 		s.reuse = nil
 		c.SSH, c.req = s, req

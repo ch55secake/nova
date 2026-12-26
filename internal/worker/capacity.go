@@ -28,3 +28,12 @@ func (c Capacity) Jobs() int {
 	}
 	return max(1, min(c.CPUs/cpusPerJob, int(c.Memory/memoryPerJob)))
 }
+
+// Spend only headroom left after budgeting full-sized jobs.
+func (c Capacity) admissionLimit(light bool) int {
+	n := c.Jobs()
+	if light && !c.Pressure && c.CPUs >= n*cpusPerJob+2 && c.Memory >= uint64(n)*memoryPerJob+(2<<30) {
+		return n + 1
+	}
+	return n
+}

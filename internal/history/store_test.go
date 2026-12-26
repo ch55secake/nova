@@ -13,6 +13,29 @@ import (
 	"github.com/ch55secake/nova/internal/build"
 )
 
+func TestLightHint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	now := time.Now()
+	r := build.Run{Root: "root", Dir: ".", Workspace: "primary", Builder: "host", Argv: []string{"fmt", "--check"}, Status: "succeeded",
+		Hint: build.WorkspaceHint{Tools: "tools", Generation: "gen"}, Usage: &build.Usage{Wall: time.Second, CPU: time.Second / 2, MaxRSS: 32 << 20}}
+	for i := range 6 {
+		r.ID = 0
+		r.Started = now.Add(time.Duration(i-6) * time.Minute)
+		r.Usage.Pressure = i == 5
+		if err := s.Save(&r); err != nil {
+			t.Fatal(err)
+		}
+		if got := LightHint(t.Context(), &r, now); (got == r.Hint) != (i == 4) {
+			t.Fatalf("sample %d: %+v", i, got)
+		}
+	}
+}
+
 func TestConcurrentBuilds(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(t.TempDir(), "client ?#1"))
 	const clients = 8

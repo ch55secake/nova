@@ -17,6 +17,7 @@ import (
 )
 
 type SSH struct {
+	Light          build.WorkspaceHint
 	admission      *build.Admission
 	VerifyArtifact func(*os.Root, string) error
 	Shared         *config.SharedCache

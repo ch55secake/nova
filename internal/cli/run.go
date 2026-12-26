@@ -144,6 +144,9 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
+			if builder.JobLimit() == 0 && run.TrackWorkspace && len(outputs) == 0 && opts.cacheProbe == "" {
+				client.Light = history.LightHint(cmd.Context(), run, time.Now())
+			}
 			client.Batch = opts.batch
 			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)
 			if opts.scale != nil && overflowReason(opts.scale.Autoscaling, project, requirements, outputs) == "" {

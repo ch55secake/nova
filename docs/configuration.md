@@ -441,6 +441,16 @@ number of jobs that fit, with a minimum of one. For example, a 10-CPU,
 16 GiB builder normally runs two builds; a 24-CPU, 64 GiB builder runs six.
 This limits simultaneous commands, not the compiler threads inside them.
 
+Automatic limits can borrow one extra slot on a primary builder when
+budgeting the normal slots leaves at least two CPUs and 2 GiB of RAM.
+The latest five completed runs of the same command, checkout, directory
+and primary replica within seven days must all have succeeded in at most
+two seconds of process time, averaging at most one core (10 ms tolerance),
+with OS peak RSS at most 256 MiB and no observed pressure. Missing usage
+or changed tool or replica identity disables the hint. The surplus job
+needs replica zero and cannot refill ahead of a waiting full-size automatic
+request. No borrowing for fixed limits, artifacts, provider or fallback jobs.
+
 The worker rechecks capacity while waiting. macOS memory pressure or less
 than 6 GiB available on Linux reduces the limit to one until memory recovers.
 Running jobs finish normally. Linux also accounts for Go's CPU quota and
