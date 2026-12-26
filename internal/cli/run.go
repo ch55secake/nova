@@ -94,7 +94,11 @@ func (opts runOptions) dispatch(cmd *cobra.Command, args []string, resolve resol
 		return opts.reject(cmd, err)
 	}
 	if selected == "" && c.Policy.Autoscaling.Enabled {
-		opts.scale = &c.Policy
+		policy := c.Policy
+		if cmd.Flags().Changed("predictive") {
+			policy.Autoscaling.Predictive, _ = cmd.Flags().GetBool("predictive")
+		}
+		opts.scale = &policy
 	}
 	return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], args)
 }

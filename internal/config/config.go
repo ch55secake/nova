@@ -33,6 +33,7 @@ type Policy struct {
 type Autoscaling struct {
 	Enabled      bool   `toml:"enabled"`
 	Observe      bool   `toml:"observe_only"`
+	Predictive   bool   `toml:"predictive"`
 	Provider     string `toml:"provider"`
 	Platform     string `toml:"platform"`
 	MinQueued    int    `toml:"min_queued"`
