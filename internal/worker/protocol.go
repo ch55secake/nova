@@ -9,7 +9,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 17
+const Protocol = 18
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -61,6 +61,8 @@ const (
 type Prepare struct {
 	Files []string `json:"files"`
 	Index *string  `json:"index,omitempty"`
+	// When requested, one byte vector follows Ready, in Files order.
+	Compare bool `json:"compare,omitempty"`
 }
 
 // Ready is sent only once the reservation is held and the workspace is

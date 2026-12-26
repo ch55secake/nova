@@ -133,6 +133,9 @@ func TestExecution(t *testing.T) {
 		}
 		testWorkingTree(t, client, d)
 	})
+	t.Run("incremental sources", func(t *testing.T) {
+		testIncrementalSources(t, client, d)
+	})
 	t.Run("overlapping builds", func(t *testing.T) {
 		testOverlappingBuilds(t, client, d)
 	})
