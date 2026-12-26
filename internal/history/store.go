@@ -112,6 +112,9 @@ const schema = `
 	);
 	CREATE INDEX IF NOT EXISTS pressure_pool ON pressure(provider, fleet, outcome);
 	CREATE INDEX IF NOT EXISTS pressure_starts ON pressure(provider,start_ns);
+	CREATE TABLE IF NOT EXISTS pressure_predictions (
+		build_id INTEGER PRIMARY KEY, permanent_ns INTEGER NOT NULL, cold_ns INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS export_projects (
 		repository TEXT PRIMARY KEY, alias TEXT NOT NULL, builders INTEGER NOT NULL
 	);

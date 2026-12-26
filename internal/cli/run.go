@@ -40,6 +40,7 @@ func ExitStatus(ctx context.Context, err error) (int, error) {
 }
 
 type runOptions struct {
+	batch          *remote.Batch
 	localPackage   string
 	verifyArtifact func(*os.Root, string) error
 	sharedCache    bool
@@ -93,7 +94,11 @@ func (opts runOptions) dispatch(cmd *cobra.Command, args []string, resolve resol
 		return opts.reject(cmd, err)
 	}
 	if selected == "" && c.Policy.Autoscaling.Enabled {
-		opts.scale = &c.Policy
+		policy := c.Policy
+		if cmd.Flags().Changed("predictive") {
+			policy.Autoscaling.Predictive, _ = cmd.Flags().GetBool("predictive")
+		}
+		opts.scale = &policy
 	}
 	return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], args)
 }
@@ -139,6 +144,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 			}
 			client := connect(builder)
+			client.Batch = opts.batch
 			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)
 			if opts.scale != nil && overflowReason(opts.scale.Autoscaling, project, requirements, outputs) == "" {
 				client.Overflow = autoOverflow(*opts.scale, run.ID, name, builder.Fallback, requirements)

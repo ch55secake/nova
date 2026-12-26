@@ -55,6 +55,7 @@ const (
 	Reserved    Offer = "reserved"
 	Unavailable Offer = "unavailable"
 	LowSpace    Offer = "low_space"
+	MissingTool Offer = "missing_tool"
 )
 
 type Prepare struct {

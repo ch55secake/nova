@@ -144,6 +144,8 @@ type ScaleStats struct {
 	Waits, Pressure, MaxWait, Predicted             int
 	Starts, Wins, Reused, Errors, Limited, Deferred int
 	Provision, CloudQueue, PermanentQueue           time.Duration
+	Forecasts, Early, EarlyWins                     int
+	Expected, Actual                                time.Duration
 }
 
 func (s *Store) ScaleStats(f Filter) ([]ScaleStats, error) {
@@ -156,8 +158,16 @@ func (s *Store) ScaleStats(f Filter) ([]ScaleStats, error) {
 		sum(outcome='failed'),sum(outcome='limited'),sum(reason='short job'),
 		coalesce(cast(avg(nullif(provision_ns,0)) AS INTEGER),0),
 		coalesce(cast(avg(queue_ns) FILTER (WHERE outcome='won' AND status='succeeded') AS INTEGER),0),
-		coalesce(cast(avg(queue_ns) FILTER (WHERE outcome!='won' AND status='succeeded') AS INTEGER),0)
-		FROM (SELECT pressure.*,queue_ns,status FROM pressure JOIN builds ON builds.id=pressure.build_id
+		coalesce(cast(avg(queue_ns) FILTER (WHERE outcome!='won' AND status='succeeded') AS INTEGER),0),
+		count(cold_ns),sum(reason='predictive' AND start_ns IS NOT NULL),sum(reason='predictive' AND outcome='won'),
+		coalesce(cast(avg(expected) AS INTEGER),0),coalesce(cast(avg(actual) AS INTEGER),0)
+		FROM (SELECT pressure.*,queue_ns,status,cold_ns,
+			CASE WHEN status='succeeded' THEN CASE WHEN outcome!='won' THEN permanent_ns
+				WHEN start_ns IS NOT NULL THEN cold_ns END END AS expected,
+			CASE WHEN status='succeeded' AND cold_ns IS NOT NULL THEN started_ns+total_ns-
+				CASE WHEN outcome!='won' THEN queued_ns ELSE start_ns END END AS actual
+		FROM pressure JOIN builds ON builds.id=pressure.build_id
+		LEFT JOIN pressure_predictions USING(build_id)
 		WHERE started_ns>=? AND (?='' OR project=?) ORDER BY started_ns DESC LIMIT ?)
 		GROUP BY provider ORDER BY provider`, since, f.Project, f.Project, f.Limit)
 	if err != nil {
@@ -167,7 +177,9 @@ func (s *Store) ScaleStats(f Filter) ([]ScaleStats, error) {
 	var stats []ScaleStats
 	for rows.Next() {
 		var v ScaleStats
-		if err := rows.Scan(&v.Provider, &v.Waits, &v.Pressure, &v.MaxWait, &v.Predicted, &v.Starts, &v.Wins, &v.Reused, &v.Errors, &v.Limited, &v.Deferred, &v.Provision, &v.CloudQueue, &v.PermanentQueue); err != nil {
+		if err := rows.Scan(&v.Provider, &v.Waits, &v.Pressure, &v.MaxWait, &v.Predicted, &v.Starts,
+			&v.Wins, &v.Reused, &v.Errors, &v.Limited, &v.Deferred, &v.Provision, &v.CloudQueue,
+			&v.PermanentQueue, &v.Forecasts, &v.Early, &v.EarlyWins, &v.Expected, &v.Actual); err != nil {
 			return nil, err
 		}
 		stats = append(stats, v)

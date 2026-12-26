@@ -77,6 +77,32 @@ also terminate outstanding work on control-channel loss and reap children
 before releasing locks. Closing the local SSH process alone is insufficient.
 The worker exits after the invocation; it needs no listening port or daemon.
 
+### Persistent batch workers
+
+Within one `graph`, `shard` or `bisect` invocation, sequential tasks can
+reuse an idle primary worker and its SSH connection. Concurrent tasks use
+separate workers. Reuse requires the same builder registration, route list
+and platform constraint. The worker checks required executables on each
+request, competes for a slot and workspace again, and starts a new child
+process. Idle workers hold no reservations. Closing the batch closes all
+its SSH streams. Artifact retrieval, overflow and speculative fallbacks
+use dedicated connections.
+
+If a reused connection fails before its first offer, Nova can reconnect:
+the worker hasn't received the file inventory or permission to start.
+Once execution could have begun Nova never retries the command.
+
+`BenchmarkBatchWorkers` runs ten sequential `true` commands against a
+warm worker installation with loopback SSH and no input files. Median
+time per batch across three runs on an Apple M4 was 254 ms for separate
+workers and 39 ms with reuse. This isolates startup from network and
+source transfer costs.
+
+```sh
+make workers
+go test ./internal/remote -run '^$' -bench '^BenchmarkBatchWorkers$' -benchtime=3x -count=3
+```
+
 ## Builder admission
 
 Workers on the same account lock `~/.nova/slots` for one admission decision
@@ -137,6 +163,20 @@ returned a result in 109 ms with either version. One below the free-space
 floor or missing a required tool still left the check waiting for the
 primary. These timings include the retry interval changes as well as
 ordering; the overtake count isolates fairness.
+
+### Measuring early overflow
+
+`BenchmarkOverflowTrigger` seeds three successful cold starts and three
+permanent waits for one command. Synthetic history models 4 s startup,
+30 s queueing and 11 s for sync and execution. With one required waiter
+and a 3 s pressure threshold, the median time to complete a mock provider
+handoff dropped from 3.032 s to 1.029 s across three runs on one Apple M4.
+This measures the trigger and local hooks, not the performance or cost of
+a live VM. Run with:
+
+```sh
+go test ./internal/cli -run '^$' -bench '^BenchmarkOverflowTrigger$' -benchtime=1x -count=3
+```
 
 ## Worktrees and caches
 

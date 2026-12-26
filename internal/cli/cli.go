@@ -244,6 +244,7 @@ func New(version string) *cobra.Command {
 		cmd.Flags().StringArrayVar(&opts.tools, "requires", nil, "required builder PATH tool (repeatable)")
 		cmd.Flags().StringVar(&preferred, "prefer", "", "try this builder first, using its fallback when busy")
 		cmd.Flags().StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
+		cmd.Flags().Bool("predictive", false, "allow earlier overflow on sustained demand with enough timing history")
 		cmd.MarkFlagsMutuallyExclusive("builder", "prefer", "provision")
 		cmd.Flags().BoolVar(&opts.compact, "compact", false, "summarize output and save full streams for nova history logs")
 		if cmd != explain {

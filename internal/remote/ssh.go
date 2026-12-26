@@ -28,6 +28,9 @@ type SSH struct {
 	SSHConfig      string
 	Routes         []string
 	Stderr         io.Writer
+	Batch          *Batch
+	key            batchKey
+	reuse          *session
 }
 
 // Race only the read-only platform probe. All subsequent SSH, Git and rsync
