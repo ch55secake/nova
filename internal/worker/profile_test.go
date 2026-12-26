@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestProcessUsage(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var result Event
+	err := execute(ctx, cancel, func(e Event) error { result = e; return nil }, t.TempDir(), Request{
+		Argv: []string{"sh", "-c", "sh -c 'sleep 0.01'; exit 23"},
+	})
+	u := result.Usage
+	if err != nil || result.Code != 23 || u == nil || u.Wall <= 0 || u.CPU < 0 || u.Setup+u.Wall != result.Execution || u.MaxRSS <= 0 {
+		t.Fatalf("exit %d, usage %+v, execution %s: %v", result.Code, u, result.Execution, err)
+	}
+}
+
 func BenchmarkProfile(b *testing.B) {
 	for _, mode := range []string{"off", "empty", "span"} {
 		b.Run(mode, func(b *testing.B) {
