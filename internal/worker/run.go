@@ -79,7 +79,8 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func() error {
+	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func(info QueueInfo) error {
+		offer.Queue = info
 		return sendOffer(Busy, dir)
 	})
 	if err != nil {
@@ -89,6 +90,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("reserve builder and workspace: %w", err)
 	}
 	defer r.release()
+	offer.Queue = QueueInfo{Limit: r.limit}
 	ok, err := admitStorage(ctx, filepath.Join(home, ".nova"), req.Storage)
 	if err != nil {
 		return fmt.Errorf("check builder storage: %w", err)

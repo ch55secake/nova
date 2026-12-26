@@ -17,6 +17,7 @@ import (
 )
 
 type SSH struct {
+	admission      *build.Admission
 	VerifyArtifact func(*os.Root, string) error
 	Shared         *config.SharedCache
 	Affinity       func(context.Context, string, build.WorkspaceHint, string, build.WorkspaceHint) *build.Affinity

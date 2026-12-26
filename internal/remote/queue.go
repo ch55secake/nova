@@ -26,6 +26,9 @@ func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request
 	d, err := client.Deploy(deployCtx)
 	cancel()
 	if err != nil {
+		if client.admission != nil && errors.Is(err, errUnavailable) {
+			client.admission.Status = string(worker.Unavailable)
+		}
 		return nil, err
 	}
 	req.Fallback, req.MaxJobs = true, f.MaxJobs
@@ -36,6 +39,13 @@ func (s *session) readOffer() error {
 	var offer worker.SlotOffer
 	if err := s.dec.Decode(&offer); err != nil {
 		return fmt.Errorf("reserve slot on %s: %w", s.Host, err)
+	}
+	if a := s.admission; a != nil {
+		if s.offer == "" {
+			a.Limit, a.Used = offer.Queue.Limit, offer.Queue.Used
+			a.Ahead, a.Reason = offer.Queue.Ahead, offer.Queue.Reason
+		}
+		a.Status = string(offer.Status)
 	}
 	s.offer, s.hint = offer.Status, offer.Hint
 	switch s.offer {

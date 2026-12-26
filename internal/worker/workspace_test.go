@@ -90,7 +90,7 @@ func TestReservationCapacity(t *testing.T) {
 	queued, stop := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer stop()
 	var notices int
-	if _, err := reserve(queued, slots, other, 2, func() error {
+	if _, err := reserve(queued, slots, other, 2, func(QueueInfo) error {
 		notices++
 		return nil
 	}); !errors.Is(err, context.DeadlineExceeded) || notices != 1 {
@@ -98,7 +98,8 @@ func TestReservationCapacity(t *testing.T) {
 	}
 	first.release()
 	// A drop to one job under memory pressure must still count busy slot 1.
-	if r, err := tryReserve(slots, other, 1); err != nil || r != nil {
+	busy := errors.New("busy")
+	if r, err := reserve(ctx, slots, other, 1, func(QueueInfo) error { return busy }); !errors.Is(err, busy) || r != nil {
 		t.Fatalf("admitted another job after shrinking: %+v, %v", r, err)
 	}
 	next, err := reserve(ctx, slots, other, 2, nil)

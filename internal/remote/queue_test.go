@@ -31,6 +31,53 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 	other := SSH{Host: "other", Stderr: io.Discard}
 	t.Run("shared results", func(t *testing.T) { testSharedResults(t, client, other, d) })
 	t.Run("workspace affinity", func(t *testing.T) { testAffinity(t, client, other, d) })
+	t.Run("withdraw and recover", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"true"},
+			Source: workspace.Manifest{ID: strings.Repeat("c", 64), Dir: "."}}
+		start := func(want worker.Offer) *session {
+			t.Helper()
+			s, err := client.start(ctx, d, req)
+			if err != nil || s.offer != want {
+				t.Fatalf("expected %s: %v, %v", want, s, err)
+			}
+			return s
+		}
+		hold := start(worker.Reserved)
+		dead := start(worker.Busy)
+		withdrawn := start(worker.Busy)
+		_ = withdrawn.finish(context.Canceled)
+		if err := dead.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = dead.finish(context.Canceled)
+		// EOF removes a ticket immediately; SIGKILL leaves an unlocked
+		// ticket behind for the next worker to discover and remove.
+		tickets := filepath.Join(home, ".nova", "slots", "wait-*")
+		if paths, err := filepath.Glob(tickets); err != nil || len(paths) != 1 {
+			t.Fatalf("expected one abandoned ticket: %v, %v", paths, err)
+		}
+		host := client
+		host.Overflow = func(context.Context, io.Writer, func(Fallback) error) error {
+			_ = hold.finish(context.Canceled)
+			return nil
+		}
+		alt := other
+		alt.Requirements.Tools = []string{"missing-nova-test-command"}
+		run := &build.Run{Builder: "primary", Started: time.Now(), Root: t.TempDir()}
+		code, err := host.schedule(ctx, d, req, run, Streams{io.Discard, io.Discard}, &Fallback{Name: "alternate", Client: alt})
+		if err != nil || code != 0 || run.Builder != "primary" {
+			t.Fatalf("next job: %d, %v, %s", code, err, run.Builder)
+		}
+		want := build.Admission{Builder: "primary", Status: "reserved", Limit: 1, Used: 1, Reason: "capacity"}
+		if len(run.Admissions) != 2 || run.Admissions[0] != want || run.Admissions[1] != (build.Admission{Builder: "alternate", Status: "unavailable"}) {
+			t.Fatalf("unexpected admission records: %+v", run.Admissions)
+		}
+		if paths, err := filepath.Glob(tickets); err != nil || len(paths) != 0 {
+			t.Fatalf("tickets after recovery: %v, %v", paths, err)
+		}
+	})
 	for _, mode := range []string{"cloud", "permanent", "provider failure", "fallback idle"} {
 		t.Run("overflow "+mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -97,6 +144,11 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			}
 			code, err := chosen.run(ctx, &build.Run{Started: time.Now(), Root: t.TempDir()}, Streams{io.Discard, io.Discard})
 			release()
+			for _, dir := range []string{home, second} {
+				if paths, err := filepath.Glob(filepath.Join(dir, ".nova", "slots", "wait-*")); err != nil || len(paths) != 0 {
+					t.Fatalf("tickets after %s win: %v, %v", mode, paths, err)
+				}
+			}
 			if code != 23 || err != nil {
 				t.Fatalf("command: %d %v", code, err)
 			}

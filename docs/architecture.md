@@ -77,6 +77,32 @@ also terminate outstanding work on control-channel loss and reap children
 before releasing locks. Closing the local SSH process alone is insufficient.
 The worker exits after the invocation; it needs no listening port or daemon.
 
+## Builder admission
+
+Workers on the same account lock `~/.nova/slots` for one admission decision
+at a time. A worker that cannot run creates a numbered, locked `wait-*`
+ticket before sending `busy`. It releases the directory lock before any
+client I/O or sleep. New arrivals check the same queue as returning waiters.
+The ticket contains the worktree lock directory and the requested job limit.
+The worker rechecks automatic capacity on each turn and yields to the oldest
+waiter that can take both a slot and a replica. A job blocked by a lower
+limit or a locked workspace keeps its place while other eligible work runs.
+
+The worker removes its ticket on admission, cancellation or a lost builder
+race. If it crashes, the next worker can lock and discard the abandoned
+ticket, even if it was only partly written. Slot and replica file locks
+remain authoritative across upgrades. Older workers count against capacity
+but don't participate in ticket ordering.
+
+`BenchmarkAdmissionOrder` queues 20 workers behind a held slot, waiting for
+each `busy` response before submitting the next. It counts each pair admitted
+in reverse order as one overtake (190 possible) and measures waits from
+slot release. Run it with:
+
+```sh
+go test ./internal/worker -run '^$' -bench '^BenchmarkAdmissionOrder$' -benchtime=1x -count=3
+```
+
 ## Worktrees and caches
 
 Key persistent workspaces by client identity, repository and canonical local
