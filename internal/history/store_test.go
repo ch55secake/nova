@@ -38,6 +38,10 @@ func TestConcurrentBuilds(t *testing.T) {
 			r.ExitCode = new(int)
 			r.Download = build.Transfer{Files: 1, Bytes: 1024}
 			r.Artifacts = []build.Artifact{{Path: "target/test", Size: 2048}}
+			r.Admissions = []build.Admission{
+				{Builder: "primary", Status: "low_space", Limit: 1},
+				{Builder: r.Builder, Status: "reserved", Limit: 2, Used: 2, Ahead: i, Reason: "capacity"},
+			}
 			r.Execution = 1234 * time.Millisecond
 			if err := store.Save(&r); err != nil {
 				t.Error(err)
@@ -45,7 +49,7 @@ func TestConcurrentBuilds(t *testing.T) {
 			}
 			got, err := store.Get(id)
 			if err != nil || got.Status != "succeeded" || got.ExitCode == nil || *got.ExitCode != 0 ||
-				!slices.Equal(got.Argv, r.Argv) || !slices.Equal(got.Artifacts, r.Artifacts) ||
+				!slices.Equal(got.Argv, r.Argv) || !slices.Equal(got.Artifacts, r.Artifacts) || !slices.Equal(got.Admissions, r.Admissions) ||
 				got.Execution != r.Execution || got.Download != r.Download || !got.Started.Equal(r.Started) {
 				t.Errorf("record %d: %+v, %v", id, got, err)
 			}

@@ -407,6 +407,13 @@ the same checkout. They share the builder account's slots. When all slots
 are busy, the next command waits before syncing. Ctrl+C cancels a queued
 command too.
 
+Each builder account admits the oldest request that can use a slot and a
+workspace replica. Order starts when a worker joins that builder's queue,
+so a job can still run sooner on a free fallback. If a job's limit is too
+low or its replicas are locked, other jobs can use spare capacity while it
+keeps its place. Cancelling or winning on another builder withdraws the
+request automatically.
+
 New builders use `auto`. The worker budgets four CPUs and 6 GiB of RAM per
 build, based on a clean desktop compilation. It takes the smaller whole
 number of jobs that fit, with a minimum of one. For example, a 10-CPU,
@@ -448,7 +455,7 @@ nova --prefer mac-builder cargo test      # mac-builder first, then linux-builde
 nova -b linux-builder uname -sm              # linux-builder only, even when busy
 ```
 
-When all slots on the preferred builder are occupied, Nova immediately
+When a request queues on the preferred builder, Nova immediately
 requests a slot on its fallback too. If both are busy, the first to reserve
 a slot wins. Nova releases the other reservation before sending files.
 Each command runs once, with at most two builders in the queue. A reciprocal
@@ -725,6 +732,13 @@ Upload and download count regular files and new file data before compression,
 excluding reused blocks, chunk indexes, Git objects and SSH overhead. Artifact
 sizes include reused files, so a warm build can return a binary with zero bytes
 downloaded.
+
+For a completed build that queued or tried another builder,
+`nova history show ID` lists each candidate's last offer. For a busy
+candidate it also shows the initial reason for waiting, slots in use,
+job limit and number of earlier requests. `busy` as the last offer means
+the client never saw a later reservation or rejection from that worker.
+`Builder` identifies where the command ran.
 
 A failed retrieval can follow a successful command. Check the failure phase
 alongside the command exit code. Ctrl+C marks a build `cancelled`. If the

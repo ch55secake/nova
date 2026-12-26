@@ -89,6 +89,9 @@ const schema = `
 	CREATE TABLE IF NOT EXISTS shared_results (
 		build_id INTEGER PRIMARY KEY, result TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS build_admissions (
+		build_id INTEGER PRIMARY KEY, attempts TEXT NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS build_affinity (
 		build_id INTEGER PRIMARY KEY, tools TEXT NOT NULL, generation TEXT NOT NULL,
 		cold INTEGER NOT NULL, decision TEXT NOT NULL
@@ -247,6 +250,15 @@ func (s *Store) save(r *build.Run, onFinish func(*sql.Tx, int64) error) error {
 			return err
 		}
 	}
+	if len(r.Admissions) > 0 && pid == nil {
+		data, err := json.Marshal(r.Admissions)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_admissions VALUES(?,?)`, id, string(data)); err != nil {
+			return err
+		}
+	}
 	if r.Profile && pid == nil {
 		data, err := json.Marshal(r.Spans)
 		if err != nil {
@@ -355,6 +367,15 @@ func (s *Store) Get(id int64) (build.Run, error) {
 			err = nil
 		} else if err == nil {
 			err = json.Unmarshal(data, &r.Shared)
+		}
+	}
+	if err == nil {
+		var attempts []byte
+		err = s.db.QueryRow(`SELECT attempts FROM build_admissions WHERE build_id=?`, id).Scan(&attempts)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		} else if err == nil {
+			err = json.Unmarshal(attempts, &r.Admissions)
 		}
 	}
 	if err == nil {

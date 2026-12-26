@@ -37,6 +37,7 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
 	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
 	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
+		run.Admissions = append(run.Admissions, build.Admission{Builder: run.Builder, Status: string(worker.Unavailable)})
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
 		s = fallback.Client
 		s.Overflow = overflow
@@ -78,10 +79,33 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 	s.Stderr = lockedWriter{&mu, s.Stderr}
 	streams.Stdout = lockedWriter{&mu, streams.Stdout}
 	streams.Stderr = lockedWriter{&mu, streams.Stderr}
+	// Give each connection its own record. Collect them only after the
+	// losing sessions and any in-flight provider callback have stopped.
+	var attempts []*build.Admission
+	track := func(name string) *build.Admission {
+		a := &build.Admission{Builder: name, Status: "no offer"}
+		mu.Lock()
+		attempts = append(attempts, a)
+		mu.Unlock()
+		return a
+	}
+	defer func() {
+		for _, a := range attempts {
+			if len(attempts) == 1 && len(run.Admissions) == 0 && a.Reason == "" && a.Status == string(worker.Reserved) {
+				continue
+			}
+			run.Admissions = append(run.Admissions, *a)
+		}
+	}()
+	open := func(ctx context.Context, f Fallback) (*session, error) {
+		f.Client.admission = track(f.Name)
+		return f.open(ctx, s.Stderr, req)
+	}
+	s.admission = track(run.Builder)
 	chosen, err := s.start(ctx, d, req)
 	if errors.Is(err, errUnavailable) && fallback != nil && !req.Fallback && len(req.Artifacts) == 0 && ctx.Err() == nil {
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
-		chosen, err = fallback.open(ctx, s.Stderr, req)
+		chosen, err = open(ctx, *fallback)
 		if err == nil {
 			run.Builder, run.Platform = fallback.Name, chosen.platform
 			fallback = nil
@@ -94,9 +118,7 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 		started := time.Now()
 		var release func()
 		var cloud string
-		chosen, cloud, release, err = chosen.reserve(ctx, fallback, s.Overflow, func(ctx context.Context, f Fallback) (*session, error) {
-			return f.open(ctx, s.Stderr, req)
-		})
+		chosen, cloud, release, err = chosen.reserve(ctx, fallback, s.Overflow, open)
 		defer release()
 		if err != nil {
 			return 0, chosen.finish(err)

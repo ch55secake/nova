@@ -77,6 +77,67 @@ also terminate outstanding work on control-channel loss and reap children
 before releasing locks. Closing the local SSH process alone is insufficient.
 The worker exits after the invocation; it needs no listening port or daemon.
 
+## Builder admission
+
+Workers on the same account lock `~/.nova/slots` for one admission decision
+at a time. A worker that cannot run creates a numbered, locked `wait-*`
+ticket before sending `busy`. It releases the directory lock before any
+client I/O or sleep. New arrivals check the same queue as returning waiters.
+The ticket contains the worktree lock directory and the requested job limit.
+The worker rechecks automatic capacity on each turn and yields to the oldest
+waiter that can take both a slot and a replica. A job blocked by a lower
+limit or a locked workspace keeps its place while other eligible work runs.
+
+The worker removes its ticket on admission, cancellation or a lost builder
+race. If it crashes, the next worker can lock and discard the abandoned
+ticket, even if it was only partly written. Slot and replica file locks
+remain authoritative across upgrades. Older workers count against capacity
+but don't participate in ticket ordering.
+
+### Measuring queue fairness
+
+`BenchmarkAdmissionOrder` queues 20 workers behind a held slot, waiting for
+each `busy` response before submitting the next. It counts each pair admitted
+in reverse order as one overtake (190 possible) and measures waits from
+slot release. Run it with:
+
+```sh
+go test ./internal/worker -run '^$' -bench '^BenchmarkAdmissionOrder$' -benchtime=1x -count=3
+```
+
+For end-to-end timings, use the [burst fixture from #82](https://github.com/ch55secake/nova/blob/dd610ae565318c2a83df6ac5da7856ea1df443e8/internal/remote/burst_test.go)
+in `internal/remote/`. It starts real workers with separate temporary homes
+behind local SSH stand-ins. Each check sleeps for 50 ms and automatically
+competes for two single-slot builders. In the saturated cases, long jobs
+hold both slots for two seconds. The clock starts at submission of the
+checks; first result and total include startup and execution.
+
+```sh
+make workers
+go test ./internal/remote -run '^$' -bench '^BenchmarkQueueBurst$' -benchtime=1x
+```
+
+In three interleaved runs on one Apple M4, the ordered test saw 87, 106
+and 72 overtakes on `5e5b0c7` and zero in all three runs with tickets.
+For the end-to-end fixture, each cell shows the median of the three runs
+in milliseconds, **before → after**. Queue percentiles cover checks only.
+
+| Scenario | Queue p50 | p95 | Max | First result | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle, 1 check | <1 → <1 | <1 → <1 | <1 → <1 | 103 → 104 | 103 → 104 |
+| Idle, 20 checks | 487 → 336 | 915 → 625 | 986 → 691 | 142 → 149 | 1170 → 870 |
+| Saturated, 1 check | 2044 → 2013 | 2044 → 2013 | 2044 → 2013 | 2136 → 2105 | 2136 → 2105 |
+| Saturated, 20 checks | 2426 → 2246 | 2857 → 2607 | 2925 → 2609 | 2092 → 2099 | 3104 → 2784 |
+| Failed overflow, 20 checks | 2428 → 2257 | 2855 → 2598 | 2923 → 2606 | 2099 → 2108 | 3105 → 2780 |
+| Warm overflow, 20 checks | 1072 → 790 | 1931 → 1438 | 1937 → 1523 | 308 → 313 | 2102 → 2023 |
+
+The saturated burst finished 320 ms sooner despite a 7 ms later first
+result. Both versions still had to wait for capacity. A free fallback
+returned a result in 109 ms with either version. One below the free-space
+floor or missing a required tool still left the check waiting for the
+primary. These timings include the retry interval changes as well as
+ordering; the overtake count isolates fairness.
+
 ## Worktrees and caches
 
 Key persistent workspaces by client identity, repository and canonical local

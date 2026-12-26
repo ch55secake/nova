@@ -197,6 +197,15 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	d.section("Timings")
 	d.field("Total", duration(r.Total))
 	d.field("Queue", duration(r.Queue))
+	for _, a := range r.Admissions {
+		detail := strings.ReplaceAll(a.Status, "_", " ")
+		if a.Reason != "" {
+			detail = fmt.Sprintf("%s (%d/%d slots in use, %d ahead); last offer: %s", a.Reason, a.Used, a.Limit, a.Ahead, detail)
+		} else if a.Limit > 0 {
+			detail += fmt.Sprintf(" (limit %d)", a.Limit)
+		}
+		d.field("Admission", a.Builder+": "+detail)
+	}
 	d.field("Sync", duration(r.Sync))
 	d.field("Execution", duration(r.Execution))
 	d.field("Retrieval", duration(r.Retrieval))

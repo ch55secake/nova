@@ -21,86 +21,84 @@ func (r *reservation) release() {
 	_ = r.slot.Close()
 }
 
-func reserve(ctx context.Context, slots, worktree string, maxJobs int, busy func() error) (*reservation, error) {
+func reserve(ctx context.Context, slots, worktree string, maxJobs int, busy func(QueueInfo) error) (*reservation, error) {
 	for _, dir := range []string{slots, worktree} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
 	}
+	gate, err := os.Open(slots)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gate.Close() }()
+	q := waiter{queueRequest: queueRequest{Worktree: worktree, MaxJobs: maxJobs}}
+	defer q.leave()
+	lastAhead, moved := -1, time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		limit := maxJobs
-		if limit == 0 {
-			limit = Measure().Jobs()
-		}
-		r, err := tryReserve(slots, worktree, limit)
-		if err != nil || r != nil {
-			return r, err
-		}
-		if busy != nil {
-			if err := busy(); err != nil {
+		// The directory lock covers just one admission decision. Never
+		// hold it while notifying the client, waiting or running a build.
+		delay := time.Millisecond
+		err := syscall.Flock(int(gate.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			r, info, err := q.turn(slots)
+			if err != nil || r != nil {
+				return r, err
+			}
+			if err := syscall.Flock(int(gate.Fd()), syscall.LOCK_UN); err != nil {
 				return nil, err
 			}
-			busy = nil
+			if busy != nil {
+				if err := busy(info); err != nil {
+					return nil, err
+				}
+				busy = nil
+			}
+			// Back off during long builds. Only the front waiter needs
+			// to notice the first release promptly after a long pause.
+			if lastAhead != info.Ahead {
+				lastAhead, moved = info.Ahead, time.Now()
+			}
+			delay = 100 * time.Millisecond
+			if time.Since(moved) < time.Second {
+				delay = min(delay, time.Duration(10+5*info.Ahead)*time.Millisecond)
+			} else if info.Ahead == 0 {
+				delay = 25 * time.Millisecond
+			}
+		} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
 }
 
-func tryReserve(slots, worktree string, limit int) (*reservation, error) {
-	slot, _, err := firstFree(slots, limit)
-	if err != nil || slot == nil {
-		return nil, err
-	}
-	ok, err := withinLimit(slots, limit)
-	if err != nil || !ok {
-		_ = slot.Close()
-		return nil, err
-	}
-	// Prefer the warm primary even when another worktree owns slot zero.
-	tree, index, err := firstFree(worktree, limit)
-	if err != nil || tree == nil {
-		_ = slot.Close()
-		return nil, err
-	}
-	return &reservation{slot, tree, index, limit}, nil
-}
-
-// A lower limit must count jobs still running in higher-numbered slots,
-// even if slot zero is free. Claim our slot before counting so simultaneous
-// admissions see each other. Normally there are no extra files to probe.
-func withinLimit(dir string, limit int) (bool, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false, err
-	}
-	if len(entries) <= limit {
-		return true, nil
-	}
+// Count other jobs, including those still running in higher-numbered slots
+// after the limit fell. The provisional slot is already locked so older
+// versions of the worker also see it when checking their own limit.
+func occupied(dir string, entries []os.DirEntry, slot *os.File) (int, error) {
+	used := 0
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".lock") {
+		if !strings.HasSuffix(entry.Name(), ".lock") || (slot != nil && entry.Name() == filepath.Base(slot.Name())) {
 			continue
 		}
 		f, err := tryLock(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		if f == nil {
-			limit--
-			if limit < 0 {
-				return false, nil
-			}
+			used++
 		} else {
 			_ = f.Close()
 		}
 	}
-	return true, nil
+	return used, nil
 }
 
 func firstFree(dir string, count int) (*os.File, int, error) {

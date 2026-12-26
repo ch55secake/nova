@@ -33,12 +33,23 @@ type SharedResult struct {
 	Written   int64         `json:"written_bytes"`
 }
 
+// Admission records the first queue snapshot and last offer from one builder.
+type Admission struct {
+	Builder string `json:"builder"`
+	Status  string `json:"status"`
+	Limit   int    `json:"limit,omitempty"`
+	Used    int    `json:"used,omitempty"`
+	Ahead   int    `json:"ahead,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 type Run struct {
 	Shared         *SharedResult
 	TrackWorkspace bool
 	Hint           WorkspaceHint
 	ColdWorkspace  bool
 	Affinity       *Affinity
+	Admissions     []Admission
 
 	Profile        bool
 	Spans          []Span

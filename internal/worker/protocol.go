@@ -9,7 +9,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 16
+const Protocol = 17
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -40,6 +40,14 @@ type Offer string
 type SlotOffer struct {
 	Status Offer               `json:"status"`
 	Hint   build.WorkspaceHint `json:"hint"`
+	Queue  QueueInfo           `json:"queue,omitzero"`
+}
+
+type QueueInfo struct {
+	Limit  int    `json:"limit"`
+	Used   int    `json:"used"`
+	Ahead  int    `json:"ahead"`
+	Reason string `json:"reason,omitempty"`
 }
 
 const (
