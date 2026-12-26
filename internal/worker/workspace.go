@@ -16,6 +16,11 @@ import (
 )
 
 func validSource(m workspace.Manifest) bool {
+	if g := m.Graph; g != nil {
+		if _, err := hex.DecodeString(g.Base); err != nil || len(g.Base) != 64 || g.Token == "" || !m.Disposable || g.Count < 0 {
+			return false
+		}
+	}
 	if _, err := hex.DecodeString(m.ID); err != nil || len(m.ID) != 64 || !fs.ValidPath(m.Dir) {
 		return false
 	}

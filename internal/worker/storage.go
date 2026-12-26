@@ -216,7 +216,7 @@ func (item *StorageEntry) inspect(base string, needed, apply bool) error {
 	if err := os.RemoveAll(filepath.Join(root, "src")); err != nil {
 		return err
 	}
-	for _, marker := range []string{"generation", seedMarker} {
+	for _, marker := range []string{"generation", seedMarker, graphMarker} {
 		if err := os.Remove(filepath.Join(root, marker)); err != nil && !os.IsNotExist(err) {
 			return err
 		}

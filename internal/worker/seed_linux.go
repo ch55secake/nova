@@ -21,8 +21,12 @@ func cloneFile(src, dst string) error {
 		return err
 	}
 	err = unix.IoctlFileClone(int(out.Fd()), int(in.Fd()))
+	if err == nil {
+		err = out.Chmod(info.Mode().Perm())
+	}
 	closeErr := out.Close()
 	if err != nil {
+		_ = os.Remove(dst)
 		return err
 	}
 	if closeErr != nil {

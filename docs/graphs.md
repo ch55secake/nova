@@ -77,10 +77,22 @@ outputs = ["out/result"]
   order. Live availability is checked only at execution.
 
 Nova takes one local copy of the scanned working files, retaining HEAD,
-the index, unstaged edits and untracked files. Each task syncs separately.
-Budget for local staging space and repeated transfers, including Git
-objects. For short commands, large outputs or steps sharing a warm build
+the index, unstaged edits and untracked files. Multi-task graphs sync that
+snapshot once on each participating builder. A fresh invocation refreshes
+the worktree's stored base incrementally. Concurrent graphs can replace
+one another's base; a token mismatch always forces a refresh. A task gets
+a private clone (or a private copy when cloning is unavailable), including
+its Git index. The snapshot lock is released before execution. Storage
+limits cover the persistent base. For short commands, large outputs or
+steps sharing a warm build
 directory, a single ordinary command may be faster.
+
+`BenchmarkGraphSnapshots` runs five isolated commands that each remove
+one of 200 source files (4 KiB each) over loopback SSH. Median batch
+time on an Apple M4 across three runs of three iterations fell from
+318 ms to 116 ms. Separate uploads sent 4,096,000 bytes per batch; a
+fresh base sent 819,200 bytes once and unchanged bases sent no file data.
+This excludes deployment, local freezing and the graph scheduler.
 
 Workload stdout and stderr stream separately and can interleave between
 tasks. A failed task blocks descendants; independent work continues.
