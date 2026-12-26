@@ -10,6 +10,22 @@ func (s *Store) RecordCheck(key string, serial bool, elapsed time.Duration) erro
 	return err
 }
 
+func (s *Store) RecordGraphFailure(key string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO check_failures VALUES(?,?)`, key, time.Now().UnixNano())
+	return err
+}
+
+// Do not keep exploring a failed split (for example a missing runtime on
+// one lane). A successful explicit graph run ends the cooldown immediately.
+func (s *Store) CheckCoolingDown(ctx context.Context, key string) (bool, error) {
+	var cooling bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM check_failures f WHERE f.key=? AND failed_ns>=?
+		AND NOT EXISTS (SELECT 1 FROM check_timings t WHERE t.key=f.key AND serial=0 AND ended_ns>failed_ns)
+	)`, key, time.Now().Add(-30*time.Minute).UnixNano()).Scan(&cooling)
+	return cooling, err
+}
+
 // Whole-plan time includes probes, staging, contention, duplicated compilation
 // and cleanup. Summing parallel item durations would overstate that cost.
 func (s *Store) CheckTiming(ctx context.Context, key string, serial bool) (time.Duration, int, error) {

@@ -39,7 +39,10 @@ and task times, or `--profile` for tool spans. `--strategy auto` starts
 serial and samples the less-observed strategy until each has at least
 three successes. It then requires parallel to win by more than 5% and
 100 ms. Compare manually with `--strategy serial` and `--strategy parallel`.
-Each invocation runs just one strategy. The median includes setup, queue,
+Each invocation runs just one strategy. A failed parallel check returns its
+failure and puts that plan on a 30-minute serial cooldown for later auto
+runs. A successful explicit parallel run ends the cooldown early. Cancelled
+checks do not count. The median includes setup, queue,
 task execution and cleanup, using the last nine successful samples per
 mode over 14 days for this checkout, plan, builder configuration and flags.
 The graph scheduler still chooses among compatible builders. Only declare
