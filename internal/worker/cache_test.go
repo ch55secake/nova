@@ -45,3 +45,25 @@ func TestCompilerCache(t *testing.T) {
 		t.Fatal("overrode explicitly disabled wrapper")
 	}
 }
+
+func TestAutomaticWrapperRespectsConfig(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"CARGO_HOME", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !allowAutoWrapper(dir) {
+		t.Fatal("unexpected configuration")
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".cargo"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".cargo/config.toml"), []byte("[build]\nrustc-wrapper='custom'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if allowAutoWrapper(filepath.Join(dir, "nested")) {
+		t.Fatal("replaced existing wrapper")
+	}
+}

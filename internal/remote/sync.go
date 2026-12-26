@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -13,16 +14,24 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
-
 func (s SSH) transferCommand(escapedQuote string) string {
-	if s.SSHConfig == "" {
-		return transferSSH
+	args := s.sshArgs()
+	if s.SSHConfig != "" {
+		args[len(args)-1] = "'" + strings.ReplaceAll(s.SSHConfig, "'", escapedQuote) + "'"
 	}
-	return transferSSH + " -F '" + strings.ReplaceAll(s.SSHConfig, "'", escapedQuote) + "'"
+	return "ssh " + strings.Join(args, " ")
 }
 
 func (s SSH) rsyncSSH() string { return s.transferCommand("''") }
+
+func (s SSH) ClearGraph(ctx context.Context, graph workspace.GraphSnapshot) error {
+	if len(s.Routes) > 0 {
+		if _, err := s.Detect(ctx); err != nil {
+			return err
+		}
+	}
+	return s.Command(ctx, `rm -rf "$HOME/`+graph.Stage()+`"`).Run()
+}
 
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
@@ -30,8 +39,12 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	if g := req.Source.Graph; g != nil && (g.Count < 0 || g.Count > len(files) || req.Source.Snapshot == "") {
 		return fmt.Errorf("invalid frozen inventory for %s", s.Host)
 	}
-	compare := s.hint.Generation != "" && req.Source.Snapshot == "" && len(files) > 0 && len(files) <= workspace.MaxCompareFiles
-	if err := s.enc.Encode(worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}); err != nil {
+	compare := s.hint.Generation != "" && !req.Source.Disposable && len(files) > 0 && len(files) <= workspace.MaxCompareFiles
+	inventory := worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}
+	if g := req.Source.Graph; g != nil {
+		inventory.Give, inventory.Take = g.Give, g.Take
+	}
+	if err := s.enc.Encode(inventory); err != nil {
 		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
 	}
 	var ready worker.Ready
@@ -56,7 +69,9 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 		return err
 	}
 	if compare {
-		local := workspace.SourceChecksums(ctx, run.Root, files)
+		// The live checkout may have changed since test selection. Compare
+		// the same frozen bytes that upload will read.
+		local := workspace.SourceChecksums(ctx, cmp.Or(req.Source.Snapshot, run.Root), files)
 		var sums []byte
 		if err := s.dec.Decode(&sums); err != nil {
 			return fmt.Errorf("read source checksums from %s: %w", s.Host, err)
@@ -120,10 +135,7 @@ func (s *session) upload(ctx context.Context, run *build.Run, files []string, pa
 			files = files[1:]
 		}
 		rsync := exec.CommandContext(ctx, "rsync", append(args, dest)...)
-		rsync.Dir = run.Root
-		if req.Source.Snapshot != "" {
-			rsync.Dir = req.Source.Snapshot
-		}
+		rsync.Dir = cmp.Or(req.Source.Snapshot, run.Root)
 		rsync.Stderr = s.Stderr
 		if err := transfer(rsync, &run.Upload); err != nil {
 			return fmt.Errorf("sync files to %s: %w", s.Host, err)

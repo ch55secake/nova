@@ -70,6 +70,13 @@ const schema = `
 		id INTEGER PRIMARY KEY, workload TEXT NOT NULL, samples TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS by_workload ON benchmarks(workload,id);
+	CREATE TABLE IF NOT EXISTS check_timings (
+		key TEXT NOT NULL, serial INTEGER NOT NULL, ended_ns INTEGER NOT NULL, wall_ns INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS by_check ON check_timings(key,serial,ended_ns);
+	CREATE TABLE IF NOT EXISTS check_failures (
+		key TEXT PRIMARY KEY, failed_ns INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS builds (
 		id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, pid INTEGER,
 		project TEXT, root TEXT, dir TEXT, workspace TEXT, builder TEXT, platform TEXT,

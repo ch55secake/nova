@@ -59,6 +59,12 @@ type runOptions struct {
 	noArtifacts    bool
 }
 
+// Frozen inputs and disposable workspaces are independent. In particular,
+// an affected runner uses its ordinary replica after private discovery.
+func (opts runOptions) persistent(p *workspace.Project) bool {
+	return !p.Source.Disposable && opts.batch == nil && opts.lease == nil
+}
+
 // Configuration and builder selection can fail before there is a history row.
 func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 	if opts.json {
@@ -117,7 +123,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 	return opts.observe(cmd, run, func(streams remote.Streams) error {
 		project := opts.snapshot
 		if project == nil {
-			project, err = workspace.Scan(cmd.Context(), cwd)
+			project, err = workspace.Inspect(cwd)
 			if err != nil {
 				return fmt.Errorf("scan working tree: %w", err)
 			}
@@ -126,24 +132,48 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			project = &copy
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
-		run.Workspace = project.Source.ID
-		run.RepositoryID = project.RepositoryID
-		run.RepositoryName = project.RepositoryName
-		run.TrackWorkspace = opts.snapshot == nil && opts.lease == nil && run.Bench == nil
-		project.Source.Sccache = run.Bench == nil && useSccache(cmd, project)
-		if run.TrackWorkspace && opts.useCargoSeed(cmd, project) {
-			project.Source.CargoSeed = project.CargoSeedScope()
-		}
-		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
 		outputs, requirements, err := opts.workload(project, argv)
 		if err != nil {
 			return err
 		}
-		execute := func(builder config.Builder) error {
-			connect := func(b config.Builder) remote.SSH {
-				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+		connect := func(b config.Builder) remote.SSH {
+			return remote.SSH{Multiplex: opts.lease == nil, VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+		}
+		primary := connect(builder)
+		scan := func() error {
+			if opts.snapshot != nil {
+				return nil
 			}
-			client := connect(builder)
+			_, err := project.Inventory(cmd.Context())
+			return err
+		}
+		if opts.lease == nil && opts.batch == nil && !opts.sharedCache {
+			err = primary.Warm(cmd.Context(), scan)
+		} else {
+			err = scan()
+		}
+		if err != nil {
+			return fmt.Errorf("scan working tree: %w", err)
+		}
+		run.Workspace = project.Source.ID
+		run.RepositoryID = project.RepositoryID
+		run.RepositoryName = project.RepositoryName
+		run.TrackWorkspace = opts.persistent(project) && run.Bench == nil
+		rust := opts.rustCache(cmd, project, argv)
+		project.Source.Sccache = run.Bench == nil && rust.wrapper
+		project.Source.AutoSccache = project.Source.Sccache && rust.automatic
+		if run.TrackWorkspace && rust.seed {
+			project.Source.CargoSeed = project.CargoSeedScope()
+		}
+		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
+		execute := func(builder config.Builder) error {
+			client := primary
+			if opts.lease != nil {
+				client = connect(builder)
+			}
+			if builder.JobLimit() == 0 && run.TrackWorkspace && len(outputs) == 0 && opts.cacheProbe == "" {
+				client.Light = history.LightHint(cmd.Context(), run, time.Now())
+			}
 			client.Batch = opts.batch
 			client.Shared = opts.sharedPolicy(run, builder.Host, outputs)
 			if opts.scale != nil && overflowReason(opts.scale.Autoscaling, project, requirements, outputs) == "" {
@@ -192,25 +222,6 @@ func (opts runOptions) sharedPolicy(run *build.Run, host string, outputs []strin
 		return opts.shared.ForLease(opts.lease.provider, host)
 	}
 	return opts.shared
-}
-
-func useSccache(cmd *cobra.Command, project *workspace.Project) bool {
-	if cmd.Flags().Changed("sccache") {
-		value, _ := cmd.Flags().GetBool("sccache")
-		return value
-	}
-	return project.Source.Sccache
-}
-
-func (opts runOptions) useCargoSeed(cmd *cobra.Command, project *workspace.Project) bool {
-	if cmd.Flags().Lookup("cargo-seed") == nil || cmd.Flags().Changed("provision") || opts.cacheProbe != "" || opts.sharedCache {
-		return false
-	}
-	if cmd.Flags().Changed("cargo-seed") {
-		value, _ := cmd.Flags().GetBool("cargo-seed")
-		return value
-	}
-	return project.Cache.CargoSeed
 }
 
 func fallbackName(builder config.Builder, outputs []string) string {

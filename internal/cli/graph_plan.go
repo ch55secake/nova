@@ -20,6 +20,7 @@ type graphTask struct {
 	Dir             string
 	Depends         []string
 	Inputs, Outputs []string
+	Intermediates   []string
 	Requirements    workspace.Requirements
 	Portable        bool
 
@@ -28,6 +29,7 @@ type graphTask struct {
 }
 
 type graphPlan struct {
+	Serial  []string
 	Tasks   []graphTask
 	order   []int
 	outputs []string
@@ -45,7 +47,11 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 	if len(g.Tasks) == 0 {
 		return nil, fmt.Errorf("expected at least one [[tasks]] entry")
 	}
+	if g.Serial != nil && (len(g.Serial) == 0 || g.Serial[0] == "" || strings.ContainsRune(strings.Join(g.Serial, ""), 0)) {
+		return nil, fmt.Errorf("invalid serial check command")
+	}
 	ids := map[string]int{}
+	var owned []string
 	validID := regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
@@ -62,16 +68,19 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 		if t.Dir == "" {
 			t.Dir = "."
 		}
-		for _, path := range slices.Concat([]string{t.Dir}, t.Inputs, t.Outputs) {
+		if len(t.Intermediates) > 0 && t.Portable {
+			return nil, fmt.Errorf("task %s: intermediate outputs require same-builder consumers", t.ID)
+		}
+		for _, path := range slices.Concat([]string{t.Dir}, t.Inputs, t.Outputs, t.Intermediates) {
 			if !fs.ValidPath(path) || strings.ContainsRune(path, 0) || strings.Contains(strings.ToLower("/"+path+"/"), "/.git/") {
 				return nil, fmt.Errorf("task %s: invalid project path %q", t.ID, path)
 			}
 		}
-		for _, path := range t.Outputs {
+		for _, path := range slices.Concat(t.Outputs, t.Intermediates) {
 			if path == "." || strings.HasPrefix(path, ".nova-artifacts-") {
 				return nil, fmt.Errorf("invalid output %q", path)
 			}
-			for _, other := range g.outputs {
+			for _, other := range owned {
 				a, b := strings.ToLower(path), strings.ToLower(other)
 				if within(a, b) || within(b, a) {
 					return nil, fmt.Errorf("conflicting outputs %q and %q", path, other)
@@ -83,11 +92,15 @@ func readGraph(in io.Reader, p *workspace.Project) (*graphPlan, error) {
 					return nil, fmt.Errorf("output %q overlaps source %q; exclude generated files from sync", path, name)
 				}
 			}
-			g.outputs = append(g.outputs, path)
+			owned = append(owned, path)
 		}
+		g.outputs = append(g.outputs, t.Outputs...)
 	}
 	if err := g.resolve(p, ids); err != nil {
 		return nil, err
+	}
+	if len(g.Serial) > 0 && len(g.outputs) > 0 {
+		return nil, fmt.Errorf("adaptive checks cannot publish task outputs; use intermediates")
 	}
 	return &g, nil
 }
@@ -96,6 +109,7 @@ func (g *graphPlan) resolve(p *workspace.Project, ids map[string]int) error {
 	// Non-portable edges form undirected placement groups. Resolve the
 	// entire group before dispatch, including requirements of later joins.
 	neighbors := make([][]int, len(g.Tasks))
+	consumed := make([]bool, len(g.Tasks))
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
 		for _, id := range t.Depends {
@@ -107,6 +121,7 @@ func (g *graphPlan) resolve(p *workspace.Project, ids map[string]int) error {
 				return fmt.Errorf("task %s: duplicate dependency %q", t.ID, id)
 			}
 			t.deps = append(t.deps, j)
+			consumed[j] = true
 			if !g.Tasks[j].Portable {
 				neighbors[i] = append(neighbors[i], j)
 				neighbors[j] = append(neighbors[j], i)
@@ -115,13 +130,18 @@ func (g *graphPlan) resolve(p *workspace.Project, ids map[string]int) error {
 		for _, path := range t.Inputs {
 			found := path == "." || slices.ContainsFunc(p.Source.Files, func(name string) bool { return within(name, path) })
 			for _, j := range t.deps {
-				found = found || slices.Contains(g.Tasks[j].Outputs, path)
+				found = found || slices.Contains(g.Tasks[j].Outputs, path) || slices.Contains(g.Tasks[j].Intermediates, path)
 			}
 			if !found {
 				return fmt.Errorf("task %s: input %q absent from snapshot and direct dependencies", t.ID, path)
 			}
 		}
 		t.group = -1
+	}
+	for i, t := range g.Tasks {
+		if !consumed[i] && len(t.Intermediates) > 0 {
+			return fmt.Errorf("task %s: intermediate outputs need a consumer", t.ID)
+		}
 	}
 	if err := g.topologicalOrder(); err != nil {
 		return err
@@ -199,6 +219,9 @@ func (g *graphPlan) placement(base workspace.Requirements, neighbors [][]int) er
 func (g *graphPlan) explain(out io.Writer) {
 	for _, i := range g.order {
 		t := g.Tasks[i]
+		if len(t.Intermediates) > 0 {
+			_, _ = fmt.Fprintf(out, "  %s builder-local outputs %q\n", t.ID, t.Intermediates)
+		}
 		_, _ = fmt.Fprintf(out, "%s: %s (dir %q, after %v, group %s, portable %t)\n  inputs %q outputs %q platform %q tools %q\n", t.ID, commandLine(t.Argv), t.Dir, t.Depends, g.Tasks[t.group].ID, t.Portable, t.Inputs, t.Outputs, t.Requirements.Platform, t.Requirements.Tools)
 	}
 }

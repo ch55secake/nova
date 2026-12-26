@@ -35,6 +35,10 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 	if len(outputs) != 0 || s.SSHConfig != "" || s.Overflow != nil {
 		s.Batch = nil
 	}
+	if s.reuse != nil {
+		s.authorizeShared(&req)
+		return s.schedule(ctx, Deployment{Platform: s.reuse.platform, Reused: true}, req, run, streams, fallback)
+	}
 	if s.Batch != nil {
 		if err := ValidateRequirements(s.Requirements); err != nil {
 			return 0, err
@@ -90,6 +94,9 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 	// os/exec copies SSH diagnostics concurrently with worker output. Both
 	// streams may even share a single non-thread-safe writer in a caller.
 	mu := new(sync.Mutex)
+	if s.reuse != nil && s.reuse.writes != nil {
+		mu = s.reuse.writes
+	}
 	if s.Batch != nil {
 		mu = &s.Batch.writes
 	}
@@ -153,6 +160,7 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 
 type session struct {
 	SSH
+	writes   *sync.Mutex
 	hint     build.WorkspaceHint
 	wasBusy  bool
 	platform string
@@ -169,6 +177,7 @@ type session struct {
 
 func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*session, error) {
 	req.Storage = s.Storage
+	req.Light = s.Light
 	if c := s.reuse; c != nil {
 		s.reuse = nil
 		c.SSH, c.req = s, req
@@ -194,12 +203,21 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 	}
 	// Only the locally computed digest enters the shell. The workload is
 	// encoded on stdin, which stays open until cancellation or worker exit.
-	ctx, cancel := context.WithCancel(ctx)
 	mode := "run"
 	if s.Batch != nil {
 		mode = "batch"
 	}
-	cmd := s.Command(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" `+mode)
+	c, err := s.openStream(ctx, `exec "$HOME/.nova/workers/`+d.Digest+`/nova-worker" `+mode)
+	if err != nil {
+		return nil, err
+	}
+	c.platform, c.req = d.Platform, req
+	return c.request()
+}
+
+func (s SSH) openStream(ctx context.Context, script string) (*session, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := s.Command(ctx, script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -220,10 +238,10 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 		return nil, fmt.Errorf("start SSH on %s: %w", s.Host, err)
 	}
 	c := &session{
-		SSH: s, platform: d.Platform, req: req, cmd: cmd, in: in, out: out,
+		SSH: s, cmd: cmd, in: in, out: out,
 		enc: json.NewEncoder(in), dec: json.NewDecoder(out), cancel: cancel,
 	}
-	return c.request()
+	return c, nil
 }
 
 func (c *session) request() (*session, error) {

@@ -441,6 +441,16 @@ number of jobs that fit, with a minimum of one. For example, a 10-CPU,
 16 GiB builder normally runs two builds; a 24-CPU, 64 GiB builder runs six.
 This limits simultaneous commands, not the compiler threads inside them.
 
+Automatic limits can borrow one extra slot on a primary builder when
+budgeting the normal slots leaves at least two CPUs and 2 GiB of RAM.
+The latest five completed runs of the same command, checkout, directory
+and primary replica within seven days must all have succeeded in at most
+two seconds of process time, averaging at most one core (10 ms tolerance),
+with OS peak RSS at most 256 MiB and no observed pressure. Missing usage
+or changed tool or replica identity disables the hint. The surplus job
+needs replica zero and cannot refill ahead of a waiting full-size automatic
+request. No borrowing for fixed limits, artifacts, provider or fallback jobs.
+
 The worker rechecks capacity while waiting. macOS memory pressure or less
 than 6 GiB available on Linux reduces the limit to one until memory recovers.
 Running jobs finish normally. Linux also accounts for Go's CPU quota and
@@ -498,6 +508,16 @@ or retry failed builds.
 nova builders set mac-builder --fallback=''    # disable only mac-builder → linux-builder
 ```
 
+### SSH reuse
+
+For registered builders Nova asks OpenSSH to reuse authenticated connections
+for worker, Git and rsync sessions, including subsequent runs within 30
+seconds of idle time. The control socket is private to your account, route
+alias and OpenSSH connection identity under `~/.nova/ssh`. No SSH config
+edits are required. Set `NOVA_SSH_MULTIPLEX=0` to use your SSH settings
+instead. Nova also uses the existing settings for provider leases and when
+the socket directory is unavailable, too long or not private.
+
 ### Workspace affinity
 
 For an ordinary command, the primary still starts immediately when available.
@@ -515,6 +535,13 @@ compares the remaining costs before sending either builder any files:
   No extra SSH connection or version command is needed. List important
   compilers in `requirements.tools`; tools hidden inside a wrapper and
   changes to uncommitted inputs may invalidate estimates.
+- When exact evidence is sparse, use five to nine matching observations
+  from the same Git repository over seven days, including other revisions
+  and linked worktrees. Match command, directory, builder, platform, tool
+  digest and cold/existing state. Discard evicted generations from this
+  checkout. These estimates need a saving of at least one second and 10%
+  of fallback cost, and cap waiting at 500 ms. They never select reusable
+  files or change cache keys.
 - Require an existing primary generation with matching non-cold samples.
   An empty fallback uses prior cold samples when available, otherwise
   comparable past timings. Without sufficient evidence, take the available
@@ -583,9 +610,18 @@ local edits that preserve size and timestamp. See
 
 ## Sharing Rust dependencies
 
+At a Git project root with `Cargo.toml` and `Cargo.lock`, Nova automatically
+requests private dependency seeding and the builder's `sccache` wrapper
+for ordinary `cargo build`, `check`, `test` and `clippy` runs, and single
+Make targets `build`, `check`, `test`, `lint` and `cli`. The same applies
+behind `nix develop -c`. Custom target, profile, config and manifest flags
+on Cargo commands disable inference. Graph tasks declare caches separately.
+`nova history show ID` reports an installed seed and wrapper configuration;
+configuring a wrapper is not proof of a compiler cache hit.
+
+Automatic wrapper selection defers to existing Cargo config files.
 Install `sccache` on the builder's SSH path (`nova doctor` checks for it).
-Try `nova --sccache cargo build`, or enable it for commands including Make
-and Nix builds in `nova.toml`:
+Request it explicitly with `nova --sccache cargo build` or in `nova.toml`:
 
 ```toml
 [cache]
@@ -616,10 +652,12 @@ sccache = true
 cargo_seed = true
 ```
 
-Seeding is independent of `sccache` and off by default. It needs a Git
+Seeding is independent of `sccache`. Set either project key to `false`
+to disable automatic selection. The command-line flags override project
+settings. Seeding needs a Git
 worktree root with `Cargo.toml` and `Cargo.lock`. When `target/` is absent,
 Nova tries the most recent compatible idle workspace from the same client
-and repository. Both runs must opt in. The working directory, command
+and repository. Both runs must participate. The working directory, command
 executable and required tools, sccache setting, Cargo manifests, lockfile,
 root Cargo config, Rust toolchain files and Nix flake inputs must match.
 

@@ -61,7 +61,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 			defer cancel()
 			builder := c.Builders[n]
 			builder.Fallback = ""
-			client := remote.SSH{Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
+			client := remote.SSH{Multiplex: true, Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
 			d, err := client.Deploy(ctx)
 			if err != nil {
 				_, _ = fmt.Fprintf(diag, "nova: skipping %s: %v\n", n, err)
@@ -192,7 +192,7 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 		candidates[i] = hosts
 	}
 	if plan {
-		return showShardPlan(cmd, p.Root, baseline(g, candidates))
+		return showShardPlan(cmd, p, baseline(g, candidates))
 	}
 	var mu sync.Mutex
 	var batch remote.Batch
@@ -227,9 +227,9 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 	return failure
 }
 
-func showShardPlan(cmd *cobra.Command, root string, s schedule) error {
+func showShardPlan(cmd *cobra.Command, p *workspace.Project, s schedule) error {
 	enabled, _ := cmd.Flags().GetBool("balance")
-	d, cost := s.plan(cmd.Context(), root, enabled)
+	d, cost := s.plan(cmd.Context(), p, enabled)
 	cmd.Printf("schedule: %s\n", d.reason)
 	for _, i := range d.order {
 		task := s.graph.Tasks[i]

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ch55secake/nova/internal/config"
 	"github.com/ch55secake/nova/internal/remote"
@@ -18,10 +19,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
+func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Command {
 	var path string
-	var explain bool
-	cmd := &cobra.Command{Use: "graph", Short: "Run a declared dependency graph", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var explain, profile bool
+	var strategy string
+	filename := "nova." + name + ".toml"
+	cmd := &cobra.Command{Use: name, Short: "Run a declared dependency graph", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) (resultErr error) {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
@@ -33,7 +36,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		in := cmd.InOrStdin()
 		if path != "-" {
 			if path == "" {
-				path = filepath.Join(p.Root, "nova.graph.toml")
+				path = filepath.Join(p.Root, filename)
 			}
 			f, err := os.Open(path)
 			if err != nil {
@@ -47,8 +50,26 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			return err
 		}
 		if explain {
+			if len(g.Serial) > 0 {
+				cmd.Printf("serial: %s\n", commandLine(g.Serial))
+			}
 			g.explain(cmd.OutOrStdout())
 			return nil
+		}
+		if name == "check" {
+			pick, err := planCheck(cmd, p, g, resolve, c, strategy, profile)
+			if err != nil {
+				return err
+			}
+			defer func() { pick.finish(cmd, resultErr) }()
+			if pick.serial {
+				name, b, err := resolve()
+				if err != nil {
+					return err
+				}
+				opts := runOptions{profile: profile, noArtifacts: true}
+				return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], g.Serial)
+			}
 		}
 		stage, err := os.MkdirTemp(p.Root, ".nova-artifacts-graph-")
 		if err != nil {
@@ -59,10 +80,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			return fmt.Errorf("snapshot graph: %w", err)
 		}
 		if len(g.Tasks) > 1 || g.Tasks[0].Cache != "" {
-			p.Source.Graph = &workspace.GraphSnapshot{
-				Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+p.Source.ID))),
-				Token: rand.Text(), Count: len(p.Source.Files),
-			}
+			p.Source.Graph = graphSnapshot(p.Source)
 		}
 		hosts := make(map[int][]shardHost)
 		cache := make(map[string][]shardHost)
@@ -78,17 +96,33 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			hosts[t.group] = cache[key]
 		}
 		var mu sync.Mutex
+		stages := map[string]config.Builder{}
+		defer func() {
+			for name, b := range stages {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				client := remote.SSH{Multiplex: true, Host: b.Host, Routes: b.Routes, SSHConfig: b.SSHConfig, Stderr: cmd.ErrOrStderr()}
+				if err := client.ClearGraph(ctx, *p.Source.Graph); err != nil {
+					cmd.PrintErrf("nova: clean intermediate files on %s: %v\n", name, err)
+				}
+				cancel()
+			}
+		}()
 		var batch remote.Batch
 		defer batch.Close()
 		results := runBatch(cmd, p, c.Policy, g, hosts, func(i int, h shardHost) shardResult {
 			task := g.Tasks[i]
+			if len(task.Intermediates) > 0 {
+				mu.Lock()
+				stages[h.name] = h.builder
+				mu.Unlock()
+			}
 			project := g.project(p, task)
 			child := &cobra.Command{}
 			child.SetContext(cmd.Context())
 			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
 			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
 			var result shardResult
-			opts := runOptions{batch: &batch, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
+			opts := runOptions{batch: &batch, profile: profile, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
 			h.builder.Fallback = ""
 			result.err = opts.runCommand(child, h.name, h.builder, config.Builder{}, task.Argv)
 			return result
@@ -115,7 +149,12 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		}
 		return remote.PublishGraph(cmd.Context(), p.Root, stage, g.outputs)
 	}}
-	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project nova.graph.toml, - for stdin)")
+	if name == "check" {
+		cmd.Short = "Choose a serial or parallel project check"
+		cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto, serial or parallel")
+	}
+	cmd.Flags().BoolVar(&profile, "profile", false, "record tool spans for each command")
+	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project "+filename+", - for stdin)")
 	cmd.Flags().BoolVar(&explain, "explain", false, "validate and print task order and placement constraints offline")
 	balanceFlags(cmd)
 	return cmd
@@ -246,22 +285,42 @@ func copySource(root *os.Root, name, dest string, mode os.FileMode) error {
 	return closeErr
 }
 
-func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Project {
+func graphSnapshot(m workspace.Manifest) *workspace.GraphSnapshot {
+	return &workspace.GraphSnapshot{
+		Base:  fmt.Sprintf("%x", sha256.Sum256([]byte("graph:"+m.ID))),
+		Token: rand.Text(), Count: len(m.Files),
+	}
+}
+
+func privateProject(p *workspace.Project) *workspace.Project {
 	task := *p
+	task.Source.Disposable = true
+	var id [32]byte
+	_, _ = rand.Read(id[:])
+	task.Source.ID = fmt.Sprintf("%x", id)
+	task.Source.Files = slices.Clip(p.Source.Files)
+	return &task
+}
+
+func (g *graphPlan) project(p *workspace.Project, t graphTask) *workspace.Project {
+	task := privateProject(p)
 	task.Requirements = t.Requirements
 	task.Source.Dir = t.Dir
-	task.Source.Disposable = true
 	if t.Cache == "cargo" {
 		if scope := p.CargoSeedScope(); scope != "" {
 			task.Source.CargoSeed = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("graph:%s:%q:%q", scope, t.ID, t.Argv))))
 		}
 	}
-	var id [32]byte
-	_, _ = rand.Read(id[:])
-	task.Source.ID = fmt.Sprintf("%x", id)
-	task.Source.Files = slices.Clip(p.Source.Files)
+	if p.Source.Graph != nil {
+		graph := *p.Source.Graph
+		graph.Give = t.Intermediates
+		for _, j := range t.deps {
+			graph.Take = append(graph.Take, g.Tasks[j].Intermediates...)
+		}
+		task.Source.Graph = &graph
+	}
 	for _, j := range t.deps {
 		task.Source.Files = append(task.Source.Files, g.Tasks[j].Outputs...)
 	}
-	return &task
+	return task
 }

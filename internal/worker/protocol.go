@@ -18,6 +18,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Light          build.WorkspaceHint `json:"light,omitzero"`
 	Shared         *config.SharedCache `json:"shared,omitempty"`
 	TrackWorkspace bool                `json:"track_workspace,omitempty"`
 	Tools          []string            `json:"tools,omitempty"`
@@ -59,6 +60,8 @@ const (
 )
 
 type Prepare struct {
+	Give  []string `json:"give,omitempty"`
+	Take  []string `json:"take,omitempty"`
 	Files []string `json:"files"`
 	Index *string  `json:"index,omitempty"`
 	// When requested, one byte vector follows Ready, in Files order.

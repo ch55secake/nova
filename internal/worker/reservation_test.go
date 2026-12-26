@@ -17,6 +17,40 @@ func TestAdmissionOrder(t *testing.T) {
 	}
 }
 
+func TestLightAdmission(t *testing.T) {
+	slots := t.TempDir()
+	c := Capacity{CPUs: 10, Memory: 16 << 30}
+	auto := func() Capacity { return c }
+	for range 2 {
+		r, err := reserve(t.Context(), slots, t.TempDir(), 2, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.release()
+	}
+	q := waiter{queueRequest: queueRequest{Worktree: t.TempDir(), Light: true}}
+	defer q.leave()
+	r, _, err := q.admit(slots, auto)
+	if err != nil || r == nil || r.limit != 3 {
+		t.Fatalf("unused capacity: %+v %v", r, err)
+	}
+	r.release()
+	c.Pressure = true
+	if r, info, err := q.admit(slots, auto); err != nil || r != nil || info.Limit != 1 {
+		t.Fatalf("pressure: %+v %v", info, err)
+	}
+	q.leave()
+	c.Pressure = false
+	older := waiter{queueRequest: queueRequest{Worktree: t.TempDir()}}
+	defer older.leave()
+	if r, _, err := older.admit(slots, auto); err != nil || r != nil {
+		t.Fatal("unexpected full-size admission")
+	}
+	if r, info, err := q.admit(slots, auto); err != nil || r != nil || info.Reason != "earlier request" {
+		t.Fatalf("starved earlier job: %+v %v", info, err)
+	}
+}
+
 func TestAdmissionEligibility(t *testing.T) {
 	for _, reason := range []string{"capacity", "workspace"} {
 		t.Run(reason, func(t *testing.T) {
@@ -143,5 +177,61 @@ func BenchmarkAdmissionOrder(b *testing.B) {
 	slices.Sort(waits)
 	for _, p := range []int{50, 95, 100} {
 		b.ReportMetric(waits[(len(waits)*p-1)/100].Seconds()*1000, fmt.Sprintf("p%d-ms", p))
+	}
+}
+
+// Hold both normal slots for 200 ms, then measure the queue experienced by
+// ten simultaneous 20 ms commands. Replay the same admission decisions and
+// locks on every host without relying on the benchmark machine's capacity.
+func BenchmarkLightAdmission(b *testing.B) {
+	const short = 10
+	capacity := func() Capacity { return Capacity{CPUs: 10, Memory: 16 << 30} }
+	slots := b.TempDir()
+	var worktrees [short + 2]string
+	for i := range worktrees {
+		worktrees[i] = b.TempDir()
+	}
+	for _, light := range []bool{false, true} {
+		b.Run(fmt.Sprintf("light=%t", light), func(b *testing.B) {
+			var waits []time.Duration
+			for b.Loop() {
+				// One admission gate, no polling delay. At each completion the
+				// oldest waiting request is the next to try the freed slot.
+				finished := make(chan *reservation, len(worktrees))
+				active := 0
+				start := time.Now()
+				for i, dir := range worktrees {
+					q := waiter{queueRequest: queueRequest{Worktree: dir, Light: light && i >= 2}}
+					for {
+						r, _, err := q.admit(slots, capacity)
+						if err != nil || (r == nil && active == 0) {
+							q.leave()
+							b.Fatalf("admission stalled: %v", err)
+						}
+						if r == nil {
+							(<-finished).release()
+							active--
+							continue
+						}
+						q.leave()
+						work := 200 * time.Millisecond
+						if i >= 2 {
+							waits = append(waits, time.Since(start))
+							work = 20 * time.Millisecond
+						}
+						active++
+						time.AfterFunc(work, func() { finished <- r })
+						break
+					}
+				}
+				for range active {
+					(<-finished).release()
+				}
+			}
+			slices.Sort(waits)
+			for _, p := range []int{50, 95} {
+				b.ReportMetric(waits[(len(waits)*p-1)/100].Seconds()*1000, fmt.Sprintf("p%d-queue-ms", p))
+			}
+		})
 	}
 }

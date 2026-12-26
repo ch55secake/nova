@@ -130,7 +130,11 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	}
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	r, err := reserve(ctx, filepath.Join(home, ".nova", "slots"), dir, req.MaxJobs, func(info QueueInfo) error {
+	request := queueRequest{Worktree: dir, MaxJobs: req.MaxJobs}
+	if req.MaxJobs == 0 && !req.Fallback && req.Light.Generation != "" && req.Light.Tools != "" {
+		request.Light = req.Light.Tools == toolIdentity(req) && req.Light.Generation == generation(dir, false)
+	}
+	r, err := reserveRequest(ctx, filepath.Join(home, ".nova", "slots"), request, func(info QueueInfo) error {
 		offer.Queue = info
 		return sendOffer(Busy, dir)
 	})
@@ -162,6 +166,9 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	case inventory := <-selected:
 		req.Source.Files = inventory.Files
 		req.Source.Index = inventory.Index
+		if g := req.Source.Graph; g != nil {
+			g.Give, g.Take = inventory.Give, inventory.Take
+		}
 		compare = inventory.Compare
 	}
 	marker := offer.Hint.Generation
@@ -186,6 +193,11 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	}
 	if ctx.Err() != nil {
 		return nil
+	}
+	if g := req.Source.Graph; g != nil && len(g.Take) > 0 {
+		if err := graphLinks(ctx, root, g, false); err != nil {
+			return fmt.Errorf("read intermediate output: %w", err)
+		}
 	}
 	return execute(ctx, cancel, func(e Event) error {
 		if e.Type == "exit" && e.Code == 0 && len(req.Artifacts) == 1 {
@@ -259,9 +271,7 @@ func synchronize(ctx context.Context, home, root string, src workspace.Manifest,
 func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) error, root string, req Request) error {
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
 	cmd.Dir = filepath.Join(root, req.Source.Dir)
-	if req.Source.Sccache {
-		configureSccache(cmd)
-	}
+	wrapped := req.Source.Sccache && (!req.Source.AutoSccache || allowAutoWrapper(cmd.Dir)) && configureSccache(cmd)
 	if err := os.MkdirAll(cmd.Dir, 0o700); err != nil {
 		return fmt.Errorf("create working directory: %w", err)
 	}
@@ -270,6 +280,9 @@ func execute(ctx context.Context, cancel context.CancelFunc, write func(Event) e
 	send := func(event Event) error {
 		mu.Lock()
 		defer mu.Unlock()
+		if event.Usage != nil {
+			event.Usage.Sccache = wrapped
+		}
 		err := write(event)
 		if err != nil {
 			cancel()
@@ -331,6 +344,9 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 	if err := runProcess(ctx, cmd, req.Profile, send, started, &result); err != nil {
 		return err
 	}
+	if result.Usage != nil {
+		result.Usage.CargoSeed = seeded
+	}
 	if result.Code != 0 {
 		return send(result)
 	}
@@ -341,6 +357,12 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 		}
 	}
 	// Cargo can update the lockfile during the command.
+	if g := req.Source.Graph; g != nil && len(g.Give) > 0 {
+		if err := graphLinks(ctx, root, g, true); err != nil {
+			result.Type, result.Data = "artifact_error", []byte("stage intermediate output: "+err.Error())
+			return send(result)
+		}
+	}
 	if seed != "" && ctx.Err() == nil && cargoSeedKey(ctx, root, req) == seed {
 		if req.Source.Graph != nil {
 			graphSeed(ctx, root, seed, req.Storage.FreeGiB, true)

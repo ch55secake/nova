@@ -23,7 +23,7 @@ func TestRecentTimings(t *testing.T) {
 	}
 	estimate := func() Estimate {
 		t.Helper()
-		ts, err := store.RecentTimings(t.Context(), base.Root, now)
+		ts, err := store.RecentTimings(t.Context(), base.Root, base.RepositoryID, now)
 		if err != nil {
 			t.Fatal(err)
 		}

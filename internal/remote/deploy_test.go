@@ -21,6 +21,7 @@ func localSSH(t testing.TB) SSH {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	script := `#!/bin/sh
+if [ -n "$NOVA_SSH_CALLS" ]; then echo ssh >> "$NOVA_SSH_CALLS"; fi
 if [ -n "$NOVA_TEST_SSH_CONFIG" ]; then
   while [ "$#" -gt 0 ] && [ "$1" != -F ]; do shift; done
   [ "$2" = "$NOVA_TEST_SSH_CONFIG" ] || exit 17

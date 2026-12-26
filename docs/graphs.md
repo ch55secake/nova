@@ -1,5 +1,55 @@
 # Task graphs
 
+## Adaptive checks
+
+`nova check` reads `nova.check.toml` using the graph syntax below.
+Add an equivalent top-level `serial` argv to compare the graph against
+a single ordinary command. Run from the project root. Without `serial`
+Nova always runs the graph. Adaptive plans can use intermediates but
+cannot publish outputs. `nova make check` still invokes Make directly.
+
+```toml
+serial = ["nix", "develop", "-c", "make", "check"]
+
+[[tasks]]
+id = "structure"
+argv = ["nix", "develop", "-c", "make", "structure"]
+portable = true
+
+[[tasks]]
+id = "format"
+argv = ["nix", "develop", "-c", "make", "format"]
+portable = true
+
+[[tasks]]
+id = "lint"
+depends = ["structure", "format"]
+argv = ["nix", "develop", "-c", "make", "lint"]
+cache = "cargo"
+
+[[tasks]]
+id = "test"
+depends = ["structure", "format"]
+argv = ["nix", "develop", "-c", "make", "test"]
+cache = "cargo"
+```
+
+Use `nova check --explain` offline, `--timings` to see the decision
+and task times, or `--profile` for tool spans. `--strategy auto` starts
+serial and samples the less-observed strategy until each has at least
+three successes. It then requires parallel to win by more than 5% and
+100 ms. Compare manually with `--strategy serial` and `--strategy parallel`.
+Each invocation runs just one strategy. A failed parallel check returns its
+failure and puts that plan on a 30-minute serial cooldown for later auto
+runs. A successful explicit parallel run ends the cooldown early. Cancelled
+checks do not count. The median includes setup, queue,
+task execution and cleanup, using the last nine successful samples per
+mode over 14 days for this checkout, plan, builder configuration and flags.
+The graph scheduler still chooses among compatible builders. Only declare
+equivalent checks; a graph may finish independent tasks after failure.
+
+## Declaring a graph
+
 Use `nova graph` when you know which commands can overlap and which outputs
 they exchange. Put the plan in `nova.graph.toml` at the project root. Use
 `nova graph --plan path/to/plan.toml` for another file, or pipe an adapter's
@@ -73,6 +123,14 @@ artifact request. Go already uses its per-user toolchain cache.
   success. Nova stages them privately on the client, forwards them to
   dependants and installs them in the checkout only after all tasks succeed.
   As for ordinary artifact retrieval, existing directories are merged.
+- Use `intermediates = ["out/seed"]` instead of `outputs` on a
+  non-portable producer for files needed only by direct consumers. The
+  builder stages regular files or directories without links, checks a
+  SHA-256 tree digest on each private copy, and transfers no file data
+  through the client. They must have a consumer and never publish into
+  the checkout. Nova removes the stage at graph exit, including on
+  cancellation. An interrupted SSH cleanup can leave a private directory
+  under `~/.nova/graph-stage` on the builder.
 - Non-portable producers and their direct consumers share one builder.
   This constraint is transitive, including at joins. Set `portable = true`
   on a producer only if all its consumers may run elsewhere. For example,

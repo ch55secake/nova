@@ -36,14 +36,23 @@ func run() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(report)
 	}
-	if len(os.Args) == 2 && (os.Args[1] == "run" || os.Args[1] == "batch") {
+	if len(os.Args) == 2 && (os.Args[1] == "run" || os.Args[1] == "batch" || os.Args[1] == "connect") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		defer stop()
 		if os.Args[1] == "batch" {
 			return worker.ServeBatch(ctx, os.Stdin, os.Stdout)
 		}
+		if os.Args[1] == "connect" {
+			if err := greet(); err != nil {
+				return err
+			}
+		}
 		return worker.Serve(ctx, os.Stdin, os.Stdout)
 	}
+	return greet()
+}
+
+func greet() error {
 	hello := worker.Hello{
 		Protocol: worker.Protocol,
 		Platform: runtime.GOOS + "/" + runtime.GOARCH,
