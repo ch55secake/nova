@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -31,9 +32,16 @@ func validSource(m workspace.Manifest) bool {
 func reconcile(root string, files []string) error {
 	dir := filepath.Dir(root)
 	path := filepath.Join(dir, "files.json")
+	currentJSON, err := json.Marshal(files)
+	if err != nil {
+		return err
+	}
 	var previous []string
 	data, err := os.ReadFile(path)
 	if err == nil {
+		if bytes.Equal(data, currentJSON) {
+			return nil
+		}
 		if err := json.Unmarshal(data, &previous); err != nil {
 			return err
 		}
@@ -67,11 +75,7 @@ func reconcile(root string, files []string) error {
 		}
 	}
 	// Record before upload: the next run can clean up a partial transfer.
-	data, err = json.Marshal(files)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path+".new", data, 0o600); err != nil {
+	if err := os.WriteFile(path+".new", currentJSON, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(path+".new", path)

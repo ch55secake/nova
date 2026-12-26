@@ -16,6 +16,75 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
+func testIncrementalSources(t *testing.T, client SSH, d Deployment) {
+	dir, bin := t.TempDir(), t.TempDir()
+	real, err := exec.LookPath("rsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REAL_RSYNC", real)
+	t.Setenv("SENT", filepath.Join(bin, "sent"))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	script := `#!/bin/sh
+if [ "$1" = -lptcR ]; then
+  for name do case "$name" in ./*) echo "$name" >> "$SENT";; esac; done
+fi
+exec "$REAL_RSYNC" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "rsync"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(root, name, data string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(1700000000, 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(dir, "a", "one")
+	write(dir, "b", "two")
+	run := func(check, want string) string {
+		t.Helper()
+		if err := os.WriteFile(os.Getenv("SENT"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := workspace.Scan(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, TrackWorkspace: true,
+			Argv: []string{"sh", "-ec", check}, Source: p.Source}
+		r := &build.Run{Started: time.Now(), Root: dir}
+		var buf bytes.Buffer
+		client.Stderr = &buf
+		if code, err := client.schedule(t.Context(), d, req, r, Streams{&buf, &buf}, nil); err != nil || code != 0 {
+			t.Fatalf("status %d: %v, %s", code, err, buf.String())
+		}
+		if data, err := os.ReadFile(os.Getenv("SENT")); err != nil || string(data) != want {
+			t.Fatalf("sent %q, want %q: %v", data, want, err)
+		}
+		return r.RemoteRoot
+	}
+	run(`test "$(cat a b)" = onetwo`, "./a\n./b\n")
+	run(`test "$(cat a b)" = onetwo`, "")
+	write(dir, "a", "new")
+	root := run(`test "$(cat a b)" = newtwo`, "./a\n")
+	write(root, "b", "bad")
+	run(`test "$(cat a b)" = newtwo`, "./b\n")
+	if err := os.Chmod(filepath.Join(dir, "a"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run("test -x a", "./a\n")
+	if err := os.Remove(filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	run("test ! -e a", "")
+}
+
 // Start a second build while the first worker is holding its outputs.
 // Both commands write to the same relative path from different local edits.
 func testOverlappingBuilds(t *testing.T, client SSH, d Deployment) {
@@ -99,7 +168,7 @@ func testWorkingTree(t *testing.T, client SSH, d Deployment) {
 			t.Fatal(err)
 		}
 		req := worker.Request{
-			Protocol: worker.Protocol, MaxJobs: 1, Source: project.Source,
+			Protocol: worker.Protocol, MaxJobs: 1, Source: project.Source, TrackWorkspace: true,
 			Argv: []string{"sh", "-ec", script},
 		}
 		var out, stderr bytes.Buffer

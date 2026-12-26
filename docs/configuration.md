@@ -554,6 +554,12 @@ removes previously synced files that disappear locally and keeps remote-only
 files such as compiler caches. A new copy starts cold by default. Run
 dependent steps in a single command if they need to share generated files.
 
+For a warm workspace, Nova compares small regular files with the builder
+over the existing SSH connection. Matching files skip rsync. The comparison
+reads both copies, so it catches changes made by a previous build and
+local edits that preserve size and timestamp. See
+[incremental source sync](architecture.md#incremental-source-sync) for limits.
+
 ## Sharing Rust dependencies
 
 Install `sccache` on the builder's SSH path (`nova doctor` checks for it).

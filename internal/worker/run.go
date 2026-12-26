@@ -104,12 +104,14 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err := sendOffer(Reserved, filepath.Dir(root)); err != nil {
 		return err
 	}
+	var compare bool
 	select {
 	case <-ctx.Done():
 		return nil
 	case inventory := <-selected:
 		req.Source.Files = inventory.Files
 		req.Source.Index = inventory.Index
+		compare = inventory.Compare
 	}
 	marker := offer.Hint.Generation
 	if offer.Hint.Tools != "" && marker == "" {
@@ -132,6 +134,11 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ready.Replica, ready.MaxJobs = r.replica, r.limit
 	if err := enc.Encode(ready); err != nil {
 		return err
+	}
+	if compare {
+		if err := enc.Encode(workspace.SourceChecksums(ctx, root, req.Source.Files)); err != nil {
+			return err
+		}
 	}
 	select {
 	case <-ctx.Done():

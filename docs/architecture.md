@@ -170,6 +170,45 @@ transfer. It starts the command only after the client confirms successful sync.
 Plain directories skip Git preparation.
 Index flags such as intent-to-add, submodules and Git LFS handling are outside the first MVP.
 
+### Incremental source sync
+
+Use Git's NUL-delimited inventory directly. Check each listed path and
+parent once, including deletions and directories replaced with symlinks.
+Plain projects still walk the directory tree. If the reserved replica's
+inventory is byte-identical, skip rebuilding and replacing `files.json`.
+
+On a warm, tracked workspace, the client and worker independently hash
+regular files after reservation. The worker returns SHA-256 checksums in
+manifest order over the existing control stream. Compare contents, mode
+and modification time to whole seconds. Only the client selects rsync
+arguments. No matching file needs a second scan by rsync. If everything
+matches, skip that SSH connection entirely.
+
+Compare at most 16,384 entries and read at most 64 MiB per side. A zero
+digest marks a file for normal rsync, including symlinks, read errors
+and files larger than 1 MiB. Cold or disposable workspaces, larger
+inventories and snapshots use the normal transfer. Missing Git objects
+and staged blobs still transfer independently of the working files.
+
+`BenchmarkSourceSync` compares normal rsync and checksum filtering on
+the same warm replica. It scans 1,000 regular 4 KiB files across 50
+directories and runs `true` over loopback SSH, excluding deployment.
+Median times across three runs of five iterations on an Apple M4 were
+113 → 54 ms unchanged and 105 → 64 ms with a same-size edit. Both paths
+transferred zero and one file respectively. The checksum message adds
+32 bytes per file before JSON encoding; network cost depends on the link.
+
+The separate `BenchmarkGitInventory` measures processing an existing Git
+listing. In a paired run with 1,000 listed files and 10,000 ignored
+siblings, direct lookup took 1.6 ms versus 5.8 ms for a second walk.
+With no ignored files the walk was faster (1.1 ms versus 1.6 ms).
+
+```sh
+make workers
+go test -p 1 ./internal/workspace ./internal/remote -run '^$' \
+  -bench '^(BenchmarkSourceSync|BenchmarkGitInventory)$' -benchtime=5x -count=3
+```
+
 Keep Rust `target/` and installed project dependencies local to each remote
 worktree. Let Cargo and Go share their normal per-user download caches and
 Go build cache. With [Cargo seeding](configuration.md#seeding-a-new-cargo-target)

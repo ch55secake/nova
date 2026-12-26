@@ -10,6 +10,7 @@ import (
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/worker"
+	"github.com/ch55secake/nova/internal/workspace"
 )
 
 const transferSSH = "ssh -T -o BatchMode=yes -o ConnectTimeout=5"
@@ -25,7 +26,9 @@ func (s SSH) rsyncSSH() string { return s.transferCommand("''") }
 
 func (s *session) sync(ctx context.Context, run *build.Run) error {
 	req := &s.req
-	if err := s.enc.Encode(worker.Prepare{Files: req.Source.Files, Index: req.Source.Index}); err != nil {
+	files := req.Source.Files
+	compare := s.hint.Generation != "" && req.Source.Snapshot == "" && len(files) > 0 && len(files) <= workspace.MaxCompareFiles
+	if err := s.enc.Encode(worker.Prepare{Files: files, Index: req.Source.Index, Compare: compare}); err != nil {
 		return fmt.Errorf("send file inventory to %s: %w", s.Host, err)
 	}
 	var ready worker.Ready
@@ -45,6 +48,14 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	run.Queue = max(run.Queue, ready.Queue)
 	if err := run.Enter(build.Syncing); err != nil {
 		return err
+	}
+	if compare {
+		local := workspace.SourceChecksums(ctx, run.Root, files)
+		var sums []byte
+		if err := s.dec.Decode(&sums); err != nil {
+			return fmt.Errorf("read source checksums from %s: %w", s.Host, err)
+		}
+		files = workspace.ChangedSources(files, local, sums)
 	}
 	dest := s.Host + ":" + req.Source.Path() + "/"
 	if ready.NeedGit {
@@ -68,7 +79,7 @@ func (s *session) sync(ctx context.Context, run *build.Run) error {
 	// macOS openrsync follows symlinks when reading --files-from and fails
 	// on dangling targets. Pass relative paths directly in bounded batches.
 	// -c catches same-size edits within one timestamp tick.
-	for files := req.Source.Files; len(files) > 0; {
+	for len(files) > 0 {
 		args := []string{"-lptcR", "--stats", "-e", s.rsyncSSH()}
 		// Only private snapshots can contain verified directory outputs.
 		// Never recurse into a live checkout and bypass its exclusions.

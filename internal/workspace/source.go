@@ -124,7 +124,6 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	var listed map[string]bool
 	repository := root
 	if m.Git {
 		repository, err = git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -168,19 +167,15 @@ func Scan(ctx context.Context, cwd string) (*Project, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Walk only parents of listed files. This avoids walking ignored build
-		// trees and never follows a directory replaced by a symlink locally.
-		listed = make(map[string]bool)
-		for path := range strings.SplitSeq(paths, "\x00") {
-			for path != "" && path != "." && !listed[path] {
-				listed[path] = true
-				path = filepath.Dir(path)
-			}
+		m.Files, err = gitFiles(ctx, root, paths, project.Sync.Exclude)
+		if err != nil {
+			return nil, err
 		}
+	} else {
+		m.Files, err = files(ctx, root, project.Sync.Exclude)
 	}
 	key := fmt.Sprintf("%s\x00%d\x00%s\x00%s", host, os.Getuid(), repository, root)
 	m.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	m.Files, err = files(ctx, root, listed, project.Sync.Exclude)
 	return project, err
 }
 
@@ -249,12 +244,13 @@ func exclusionPatterns(exclude []string) []string {
 }
 
 func excluded(path string, dir bool, patterns []string) (bool, error) {
+	base := filepath.Base(path)
 	for _, pattern := range patterns {
 		if strings.HasSuffix(pattern, "/") && !dir {
 			continue
 		}
 		pattern = strings.TrimSuffix(pattern, "/")
-		name := filepath.Base(path)
+		name := base
 		if strings.Contains(pattern, "/") {
 			name = path
 		}
@@ -269,7 +265,60 @@ func excluded(path string, dir bool, patterns []string) (bool, error) {
 	return false, nil
 }
 
-func files(ctx context.Context, root string, listed map[string]bool, exclude []string) ([]string, error) {
+// Git already enumerated the worktree. Check only listed names and their
+// parents, once each. A tracked directory replaced by a file or symlink
+// contributes that entry, never its old children or the link's target.
+func gitFiles(ctx context.Context, root, listing string, exclude []string) ([]string, error) {
+	patterns := exclusionPatterns(exclude)
+	dirs := map[string]bool{".": true}
+	var paths []string
+	var visit func(string) (bool, error)
+	visit = func(name string) (bool, error) {
+		if dir, seen := dirs[name]; seen {
+			return dir, nil
+		}
+		dirs[name] = false
+		if ok, err := visit(filepath.Dir(name)); !ok || err != nil {
+			return false, err
+		}
+		st, err := os.Lstat(filepath.Join(root, name))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if skip, err := excluded(name, st.IsDir(), patterns); skip || err != nil {
+			return false, err
+		}
+		if st.IsDir() {
+			dirs[name] = true
+			return true, nil
+		}
+		if st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+			paths = append(paths, name)
+		}
+		return false, nil
+	}
+	for name := range strings.SplitSeq(listing, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if name == "" || strings.HasSuffix(name, "/") {
+			continue
+		}
+		if !fs.ValidPath(name) {
+			return nil, fmt.Errorf("unsupported Git path %q", name)
+		}
+		if _, err := visit(name); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(paths)
+	return paths, nil
+}
+
+func files(ctx context.Context, root string, exclude []string) ([]string, error) {
 	patterns := exclusionPatterns(exclude)
 	var paths []string
 	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
@@ -283,7 +332,6 @@ func files(ctx context.Context, root string, listed map[string]bool, exclude []s
 		if err != nil {
 			return err
 		}
-		skip = skip || (listed != nil && !listed[path])
 		if skip && entry.IsDir() {
 			return fs.SkipDir
 		}
