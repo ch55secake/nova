@@ -24,6 +24,43 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err := dec.Decode(&req); err != nil {
 		return fmt.Errorf("read request: %w", err)
 	}
+	return serve(ctx, in, out, dec, req, nil)
+}
+
+// ServeBatch shares only the control stream. The previous request has
+// released its locks before the next one can enter admission.
+func ServeBatch(ctx context.Context, in io.Reader, out io.Writer) error {
+	dec := json.NewDecoder(in)
+	var req Request
+	if err := dec.Decode(&req); err != nil {
+		return fmt.Errorf("read batch request: %w", err)
+	}
+	for {
+		if req.Fallback || len(req.Artifacts) != 0 {
+			return errors.New("batch requires a primary request without artifacts")
+		}
+		for _, tool := range req.Tools {
+			if _, err := exec.LookPath(tool); err != nil {
+				return json.NewEncoder(out).Encode(SlotOffer{Status: MissingTool})
+			}
+		}
+		next := make(chan Request, 1)
+		if err := serve(ctx, in, out, dec, req, next); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case r, ok := <-next:
+			if !ok {
+				return nil
+			}
+			req = r
+		}
+	}
+}
+
+func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, req Request, next chan<- Request) error {
 	if req.Protocol != Protocol || len(req.Argv) == 0 || req.Argv[0] == "" || req.MaxJobs < 0 || !validSource(req.Source) {
 		return errors.New("invalid execution request")
 	}
@@ -51,6 +88,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	fetch := make(chan []byte, 1)
 	go func() {
 		defer cancel()
+		if next != nil {
+			defer close(next)
+		}
 		var inventory Prepare
 		if err := dec.Decode(&inventory); err != nil {
 			return
@@ -70,7 +110,16 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			fetch <- want
 		}
-		_, _ = io.Copy(io.Discard, in)
+		if next != nil {
+			// The client sends another request only after a terminal event.
+			// Reading ahead also detects a lost SSH session during execution.
+			var following Request
+			if dec.Decode(&following) == nil {
+				next <- following
+			}
+		} else {
+			_, _ = io.Copy(io.Discard, in)
+		}
 	}()
 
 	home, err := os.UserHomeDir()

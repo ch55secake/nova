@@ -136,6 +136,9 @@ func TestExecution(t *testing.T) {
 	t.Run("overlapping builds", func(t *testing.T) {
 		testOverlappingBuilds(t, client, d)
 	})
+	t.Run("persistent workers", func(t *testing.T) {
+		testBatch(t, client, d)
+	})
 	t.Run("first available builder", func(t *testing.T) {
 		testQueue(t, client, d)
 	})

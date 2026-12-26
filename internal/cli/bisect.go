@@ -11,6 +11,7 @@ import (
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/ch55secake/nova/internal/remote"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -36,10 +37,12 @@ func bisectCommand(resolve resolver, c *config.Config) *cobra.Command {
 			return err
 		}
 		cmd.PrintErrf("bisect %s..%s  %q  bad exit %d\n", revs[0], revs[len(revs)-1], args, badExit)
+		var batch remote.Batch
+		defer batch.Close()
 		first, err := findRegression(revs, attempts, badExit, func(rev string) (int, error) {
 			var r build.Run
 			err := withRevision(ctx, rev, prefix, func(p *workspace.Project) error {
-				opts := runOptions{snapshot: p, result: &r, noArtifacts: true}
+				opts := runOptions{batch: &batch, snapshot: p, result: &r, noArtifacts: true}
 				runErr := opts.runCommand(cmd, name, builder, c.Builders[builder.Fallback], args)
 				if ctx.Err() != nil {
 					return ctx.Err()

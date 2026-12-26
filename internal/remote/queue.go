@@ -55,6 +55,8 @@ func (s *session) readOffer() error {
 		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
 	case worker.LowSpace:
 		return fmt.Errorf("%w: %s below %d GiB free after cleanup; check nova storage", errUnavailable, s.Host, s.req.Storage.FreeGiB)
+	case worker.MissingTool:
+		return fmt.Errorf("%w: check executables %v on %s", errUnavailable, s.req.Tools, s.Host)
 	default:
 		return fmt.Errorf("unexpected reservation response from %s: %q", s.Host, s.offer)
 	}

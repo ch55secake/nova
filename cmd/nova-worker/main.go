@@ -36,9 +36,12 @@ func run() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(report)
 	}
-	if len(os.Args) == 2 && os.Args[1] == "run" {
+	if len(os.Args) == 2 && (os.Args[1] == "run" || os.Args[1] == "batch") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		defer stop()
+		if os.Args[1] == "batch" {
+			return worker.ServeBatch(ctx, os.Stdin, os.Stdout)
+		}
 		return worker.Serve(ctx, os.Stdin, os.Stdout)
 	}
 	hello := worker.Hello{
