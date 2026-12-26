@@ -19,10 +19,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
+func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Command {
 	var path string
-	var explain bool
-	cmd := &cobra.Command{Use: "graph", Short: "Run a declared dependency graph", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var explain, profile bool
+	var strategy string
+	filename := "nova." + name + ".toml"
+	cmd := &cobra.Command{Use: name, Short: "Run a declared dependency graph", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) (resultErr error) {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
@@ -34,7 +36,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		in := cmd.InOrStdin()
 		if path != "-" {
 			if path == "" {
-				path = filepath.Join(p.Root, "nova.graph.toml")
+				path = filepath.Join(p.Root, filename)
 			}
 			f, err := os.Open(path)
 			if err != nil {
@@ -48,8 +50,26 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			return err
 		}
 		if explain {
+			if len(g.Serial) > 0 {
+				cmd.Printf("serial: %s\n", commandLine(g.Serial))
+			}
 			g.explain(cmd.OutOrStdout())
 			return nil
+		}
+		if name == "check" {
+			pick, err := planCheck(cmd, p, g, resolve, c, strategy, profile)
+			if err != nil {
+				return err
+			}
+			defer func() { pick.finish(cmd, resultErr) }()
+			if pick.serial {
+				name, b, err := resolve()
+				if err != nil {
+					return err
+				}
+				opts := runOptions{profile: profile, noArtifacts: true}
+				return opts.runCommand(cmd, name, b, c.Builders[b.Fallback], g.Serial)
+			}
 		}
 		stage, err := os.MkdirTemp(p.Root, ".nova-artifacts-graph-")
 		if err != nil {
@@ -105,7 +125,7 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
 			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
 			var result shardResult
-			opts := runOptions{batch: &batch, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
+			opts := runOptions{batch: &batch, profile: profile, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
 			h.builder.Fallback = ""
 			result.err = opts.runCommand(child, h.name, h.builder, config.Builder{}, task.Argv)
 			return result
@@ -132,7 +152,12 @@ func graphCommand(resolve resolver, c *config.Config) *cobra.Command {
 		}
 		return remote.PublishGraph(cmd.Context(), p.Root, stage, g.outputs)
 	}}
-	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project nova.graph.toml, - for stdin)")
+	if name == "check" {
+		cmd.Short = "Choose a serial or parallel project check"
+		cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto, serial or parallel")
+	}
+	cmd.Flags().BoolVar(&profile, "profile", false, "record tool spans for each command")
+	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project "+filename+", - for stdin)")
 	cmd.Flags().BoolVar(&explain, "explain", false, "validate and print task order and placement constraints offline")
 	balanceFlags(cmd)
 	return cmd

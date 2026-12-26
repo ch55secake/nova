@@ -235,7 +235,7 @@ func New(version string) *cobra.Command {
 	cross := crossCommand(resolve, &c, &selected, &opts)
 	root.AddCommand(cross)
 	cross.MarkFlagsMutuallyExclusive("builder", "provision")
-	root.AddCommand(graphCommand(resolve, &c))
+	root.AddCommand(graphCommand("graph", resolve, &c), graphCommand("check", resolve, &c))
 	root.AddCommand(storageCommand(resolve, false), storageCommand(resolve, true))
 	root.AddCommand(shardCommand(resolve, &c), bisectCommand(resolve, &c), providersCommand(&c), routingCommand(), integrateCommand(), explain)
 	root.AddCommand(builders, doctor, run, historyCommand(&selected), statsCommand(&selected), sessionsCommand(&selected), benchCommand(resolve, &c))
