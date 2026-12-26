@@ -14,7 +14,7 @@ import (
 	"github.com/ch55secake/nova/internal/config"
 )
 
-func testPool(t *testing.T) pool {
+func testPool(t testing.TB) pool {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CHECK", "0")

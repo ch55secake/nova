@@ -79,6 +79,10 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 		if err != nil {
 			return err
 		}
+		var prediction history.Prediction
+		if !short && min(pressure, wait) > time.Second {
+			prediction = q.Predict(ctx, a.Platform, started)
+		}
 		deferred := false
 		reason := func() (string, error) {
 			if time.Since(started) >= wait {
@@ -88,6 +92,9 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 				return "", nil
 			}
 			_, sustained, err := q.Demand(ctx, a.MinQueued)
+			if err == nil && a.Predictive && sustained >= time.Second && sustained < pressure && prediction.Earlier(time.Since(started)) {
+				return "predictive", nil
+			}
 			if err != nil || sustained < pressure {
 				return "", err
 			}
@@ -199,6 +206,12 @@ func scaleStats(cmd *cobra.Command, f history.Filter) error {
 		}
 		if v.PermanentQueue > 0 {
 			cmd.Printf("  Mean permanent queue: %s\n", duration(v.PermanentQueue))
+		}
+		if v.Forecasts > 0 {
+			cmd.Printf("  %d forecasts, %d predictive starts (%d won)\n", v.Forecasts, v.Early, v.EarlyWins)
+			if v.Actual > 0 {
+				cmd.Printf("  Mean time to result on selected route: predicted %s, measured %s\n", duration(v.Expected), duration(v.Actual))
+			}
 		}
 	}
 	return nil

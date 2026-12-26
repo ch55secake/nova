@@ -291,6 +291,23 @@ Nova compares the medians of up to nine recent samples each. Jobs shorter
 than a cold start defer that trigger until `max_wait`. This is a heuristic,
 not a prediction of when another builder will finish.
 
+For repeated bursts, `nova run --predictive -- make check` can bring
+forward a cold start. To apply this to all ordinary runs, set
+`predictive = true` in the user's `[autoscaling]` policy. This requires
+enabled autoscaling and respects `observe_only`, the project veto, daily
+budget and short-job rule. The default records forecasts without changing
+the start thresholds. A warm lease still competes immediately.
+
+An early start needs `min_queued` live waiters for at least one second.
+Nova rechecks demand under the provider lock. It requires three successful
+cold starts for the provider platform and three successful runs on **each**
+route for the same command, checkout, directory and builder pair in the past
+14 days. It uses up to nine samples per group. The VM must beat both the
+permanent queue and time to result by more than a second after elapsed
+waiting. The comparison favors permanent capacity: lower-quartile waits
+and finishes versus upper-quartile startup plus the slowest observed VM
+sync and execution combined. Sparse history keeps the normal thresholds.
+
 The provider shares one VM across concurrent clients on this account,
 including explicit leases. The only supported `max_instances` is 1.
 The automatic attempt budget is per provider in local history, resets at
@@ -310,6 +327,10 @@ Stats count waiting builds, not unique bursts. Observe-only counts show
 threshold crossings per build, not billable starts. Overflow wins count
 dispatches, including failed workloads. Use `nova history -b ephemeral:sandbox`
 for build results; it includes explicitly provisioned jobs too.
+When forecasts exist, stats compare projected and actual time to result
+on the selected route for successful jobs, from contention for permanent
+builders or from the start request for cold VMs. Warm wins are excluded
+from that comparison. Predictive wins count reservations, not time saved.
 
 ### Would another builder shorten this batch?
 

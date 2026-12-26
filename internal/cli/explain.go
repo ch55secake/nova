@@ -140,6 +140,12 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 			}
 			if reason == "" {
 				reason = fmt.Sprintf("%s (%s), %d queued for %s or wait %s, %d starts/day", a.Provider, a.Platform, a.MinQueued, a.Pressure, a.MaxWait, a.Daily)
+				if cmd.Flags().Changed("predictive") {
+					a.Predictive, _ = cmd.Flags().GetBool("predictive")
+				}
+				if a.Predictive {
+					reason += " (predictive with sufficient history)"
+				}
 				if a.Observe {
 					reason += " (observe only)"
 				}
