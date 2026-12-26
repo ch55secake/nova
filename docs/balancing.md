@@ -21,9 +21,13 @@ do not add up to elapsed time.
 ## Decisions
 
 Nova reads at most 2,048 successful runs from the last 14 days in this
-checkout, excluding artifact cache hits. A sample must match the relative
+checkout and its linked worktrees, excluding artifact cache hits. A sample must match the relative
 directory, exact argument array, builder and detected platform. The median
 of the latest three to nine matches limits the effect of isolated outliers.
+If this checkout has fewer than three matches, five to nine observations
+from linked worktrees of the same repository can supply an estimate.
+`--timings` labels those estimates `linked-worktree`. The two populations
+are never averaged together.
 The scheduler uses elapsed totals directly so a fast command with an expensive
 transfer or queue can still lose to another builder.
 

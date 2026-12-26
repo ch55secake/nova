@@ -187,7 +187,7 @@ func balanceFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("timings", false, "explain scheduling and compare estimated and actual times on stderr")
 }
 
-func (s schedule) plan(ctx context.Context, root string, enabled bool) (decision, estimates) {
+func (s schedule) plan(ctx context.Context, p *workspace.Project, enabled bool) (decision, estimates) {
 	if !enabled {
 		return decision{schedule: s, reason: "input order; balancing disabled"}, nil
 	}
@@ -200,7 +200,7 @@ func (s schedule) plan(ctx context.Context, root string, enabled bool) (decision
 	if err != nil {
 		return fallback, nil
 	}
-	timings, err := store.RecentTimings(ctx, root, time.Now())
+	timings, err := store.RecentTimings(ctx, p.Root, p.RepositoryID, time.Now())
 	_ = store.Close()
 	if err != nil {
 		return fallback, nil
@@ -213,7 +213,7 @@ func runBatch(cmd *cobra.Command, p *workspace.Project, policy config.Policy, g 
 	ctx := cmd.Context()
 	enabled, _ := cmd.Flags().GetBool("balance")
 	s := baseline(g, hosts)
-	d, cost := s.plan(ctx, p.Root, enabled)
+	d, cost := s.plan(ctx, p, enabled)
 	show, _ := cmd.Flags().GetBool("timings")
 	if show && policy.Autoscaling.Enabled {
 		d.observeCapacity(cmd, p, policy, cost)
@@ -245,6 +245,9 @@ func (d decision) report(out io.Writer, cost estimates, results []shardResult, a
 		_, _ = fmt.Fprintf(out, "  item %d %s", i+1, r.Builder)
 		if cost != nil && cost[i][r.Builder].Samples > 0 {
 			e := cost[i][r.Builder]
+			if e.Linked {
+				_, _ = fmt.Fprint(out, " linked-worktree")
+			}
 			_, _ = fmt.Fprintf(out, " estimated %s (execution %s, n=%d)", duration(e.Total), duration(e.Execution), e.Samples)
 		} else {
 			_, _ = fmt.Fprint(out, " estimate unknown")
