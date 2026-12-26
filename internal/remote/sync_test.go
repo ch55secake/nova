@@ -47,6 +47,7 @@ exec "$REAL_RSYNC" "$@"
 	}
 	write(dir, "a", "one")
 	write(dir, "b", "two")
+	var snapshot string
 	run := func(check, want string) string {
 		t.Helper()
 		if err := os.WriteFile(os.Getenv("SENT"), nil, 0600); err != nil {
@@ -56,6 +57,7 @@ exec "$REAL_RSYNC" "$@"
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.Source.Snapshot = snapshot
 		req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, TrackWorkspace: true,
 			Argv: []string{"sh", "-ec", check}, Source: p.Source}
 		r := &build.Run{Started: time.Now(), Root: dir}
@@ -71,6 +73,13 @@ exec "$REAL_RSYNC" "$@"
 	}
 	run(`test "$(cat a b)" = onetwo`, "./a\n./b\n")
 	run(`test "$(cat a b)" = onetwo`, "")
+	// The live checkout matches the builder while one frozen input differs.
+	snapshot = t.TempDir()
+	write(snapshot, "a", "old")
+	write(snapshot, "b", "two")
+	run(`test "$(cat a b)" = oldtwo`, "./a\n")
+	run(`test "$(cat a b)" = oldtwo`, "")
+	snapshot = ""
 	write(dir, "a", "new")
 	root := run(`test "$(cat a b)" = newtwo`, "./a\n")
 	write(root, "b", "bad")

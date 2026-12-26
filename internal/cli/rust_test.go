@@ -22,8 +22,7 @@ func TestRustDefaults(t *testing.T) {
 	}
 	write("Cargo.toml", "")
 	cmd := &cobra.Command{}
-	cmd.Flags().Bool("sccache", false, "")
-	cmd.Flags().Bool("cargo-seed", false, "")
+	rustFlags(cmd)
 	policy := func(args string) rustPolicy {
 		p, err := workspace.Inspect(root)
 		if err != nil {
@@ -45,6 +44,22 @@ func TestRustDefaults(t *testing.T) {
 			t.Errorf("%s: %+v", args, got)
 		}
 	}
+	t.Run("affected runner", func(t *testing.T) {
+		p, err := workspace.Inspect(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Source.Snapshot, p.Root = root, t.TempDir()
+		opts := runOptions{snapshot: p}
+		args := strings.Fields("cargo test --locked -p app")
+		if got := opts.rustCache(cmd, p, args); !got.seed || !got.automatic {
+			t.Fatalf("lost frozen cache inputs: %+v", got)
+		}
+		p.Source.Disposable = true
+		if got := opts.rustCache(cmd, p, args); got.seed || got.wrapper {
+			t.Fatal("enabled automatic cache in a private task")
+		}
+	})
 	write("nova.toml", "[cache]\nsccache=false\ncargo_seed=false\n")
 	if got := policy("make check"); got.seed || got.wrapper {
 		t.Fatal("ignored project opt-out")

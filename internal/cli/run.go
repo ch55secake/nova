@@ -59,6 +59,12 @@ type runOptions struct {
 	noArtifacts    bool
 }
 
+// Frozen inputs and disposable workspaces are independent. In particular,
+// an affected runner uses its ordinary replica after private discovery.
+func (opts runOptions) persistent(p *workspace.Project) bool {
+	return !p.Source.Disposable && opts.batch == nil && opts.lease == nil
+}
+
 // Configuration and builder selection can fail before there is a history row.
 func (opts runOptions) reject(cmd *cobra.Command, err error) error {
 	if opts.json {
@@ -134,24 +140,25 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			return remote.SSH{Multiplex: opts.lease == nil, VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 		}
 		primary := connect(builder)
-		if opts.snapshot == nil {
-			scan := func() error {
-				_, err := project.Inventory(cmd.Context())
-				return err
+		scan := func() error {
+			if opts.snapshot != nil {
+				return nil
 			}
-			if opts.lease == nil && opts.batch == nil && !opts.sharedCache {
-				err = primary.Warm(cmd.Context(), scan)
-			} else {
-				err = scan()
-			}
-			if err != nil {
-				return fmt.Errorf("scan working tree: %w", err)
-			}
+			_, err := project.Inventory(cmd.Context())
+			return err
+		}
+		if opts.lease == nil && opts.batch == nil && !opts.sharedCache {
+			err = primary.Warm(cmd.Context(), scan)
+		} else {
+			err = scan()
+		}
+		if err != nil {
+			return fmt.Errorf("scan working tree: %w", err)
 		}
 		run.Workspace = project.Source.ID
 		run.RepositoryID = project.RepositoryID
 		run.RepositoryName = project.RepositoryName
-		run.TrackWorkspace = opts.snapshot == nil && opts.lease == nil && run.Bench == nil
+		run.TrackWorkspace = opts.persistent(project) && run.Bench == nil
 		rust := opts.rustCache(cmd, project, argv)
 		project.Source.Sccache = run.Bench == nil && rust.wrapper
 		project.Source.AutoSccache = project.Source.Sccache && rust.automatic
