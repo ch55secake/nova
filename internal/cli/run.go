@@ -117,7 +117,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 	return opts.observe(cmd, run, func(streams remote.Streams) error {
 		project := opts.snapshot
 		if project == nil {
-			project, err = workspace.Scan(cmd.Context(), cwd)
+			project, err = workspace.Inspect(cwd)
 			if err != nil {
 				return fmt.Errorf("scan working tree: %w", err)
 			}
@@ -126,6 +126,28 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			project = &copy
 		}
 		run.Root, run.Project, run.Dir = project.Root, filepath.Base(project.Root), project.Source.Dir
+		outputs, requirements, err := opts.workload(project, argv)
+		if err != nil {
+			return err
+		}
+		connect := func(b config.Builder) remote.SSH {
+			return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+		}
+		primary := connect(builder)
+		if opts.snapshot == nil {
+			scan := func() error {
+				_, err := project.Inventory(cmd.Context())
+				return err
+			}
+			if opts.lease == nil && opts.batch == nil && !opts.sharedCache {
+				err = primary.Warm(cmd.Context(), scan)
+			} else {
+				err = scan()
+			}
+			if err != nil {
+				return fmt.Errorf("scan working tree: %w", err)
+			}
+		}
 		run.Workspace = project.Source.ID
 		run.RepositoryID = project.RepositoryID
 		run.RepositoryName = project.RepositoryName
@@ -135,15 +157,11 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			project.Source.CargoSeed = project.CargoSeedScope()
 		}
 		run.Head, run.Branch, run.Dirty = project.Source.Head, project.Branch, project.Dirty
-		outputs, requirements, err := opts.workload(project, argv)
-		if err != nil {
-			return err
-		}
 		execute := func(builder config.Builder) error {
-			connect := func(b config.Builder) remote.SSH {
-				return remote.SSH{VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+			client := primary
+			if opts.lease != nil {
+				client = connect(builder)
 			}
-			client := connect(builder)
 			if builder.JobLimit() == 0 && run.TrackWorkspace && len(outputs) == 0 && opts.cacheProbe == "" {
 				client.Light = history.LightHint(cmd.Context(), run, time.Now())
 			}
