@@ -138,8 +138,13 @@ requirements.platform="linux/amd64"
 		order = append(order, task.ID)
 		return shardResult{run: build.Run{Status: "succeeded", Builder: h.name}}
 	})
-	if !slices.Equal(order, []string{"prepare", "compile", "link"}) || results[0].run.Builder != results[2].run.Builder || !slices.Equal(g.Tasks[1].Argv, []string{"cc", "two words", ""}) {
+	if !slices.Equal(order, []string{"prepare", "compile", "link"}) || !slices.Equal(g.Tasks[1].Argv, []string{"cc", "two words", ""}) {
 		t.Fatalf("chain: %v %+v", order, results)
+	}
+	for _, result := range results {
+		if result.run.Builder != results[0].run.Builder {
+			t.Fatalf("split dependent tasks across builders: %+v", results)
+		}
 	}
 }
 

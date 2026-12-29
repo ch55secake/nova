@@ -58,8 +58,11 @@ func TestAdaptiveCheck(t *testing.T) {
 		t.Fatal("ignored successful explicit split")
 	}
 	g.Tasks[0].Argv[1] = "lint"
-	if !pick().serial || !chooseSerial(time.Second, 950*time.Millisecond, 4, 5) {
-		t.Fatal("stale plan or insufficient improvement")
+	if !pick().serial {
+		t.Fatal("reused timings from a different plan")
+	}
+	if !chooseSerial(time.Second, 900*time.Millisecond, 4, 5) || chooseSerial(time.Second, 899*time.Millisecond, 4, 5) {
+		t.Fatal("parallel runs must save more than 100ms on a 1s check")
 	}
 }
 

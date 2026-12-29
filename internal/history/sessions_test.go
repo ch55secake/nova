@@ -28,6 +28,10 @@ func TestSessionIdentity(t *testing.T) {
 	if !strings.HasPrefix(codex, "codex:") || strings.Contains(codex, "private-value") || SessionID() != codex {
 		t.Fatalf("unexpected fingerprint %q", codex)
 	}
+	t.Setenv("CODEX_THREAD_ID", "another-session")
+	if SessionID() == codex {
+		t.Fatal("distinct sessions share a fingerprint")
+	}
 	t.Setenv("OPENCODE_SESSION_ID", "private-value")
 	if !strings.HasPrefix(SessionID(), "opencode:") {
 		t.Fatal("agent namespace lost")
