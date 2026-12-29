@@ -169,14 +169,14 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 					return nil
 				}
 			} else if why != "" || warm {
-				err = p.run(ctx, func(b config.Builder) error {
+				err = p.withLease(ctx, func(b config.Builder, activate func() error) error {
 					if !creating.IsZero() {
 						provision = time.Since(creating)
 					} else if err := q.Trigger("warm"); err != nil {
 						return err
 					}
 					client := remote.SSH{Host: b.Host, NativeBoat: b.NativeBoat, SSHConfig: b.SSHConfig, Routes: b.Routes, Requirements: req, Stderr: diag}
-					err := reserve(remote.Fallback{Name: "ephemeral:" + a.Provider, Client: client})
+					err := reserve(remote.Fallback{Name: "ephemeral:" + a.Provider, Client: client, Activate: activate})
 					if err == nil {
 						outcome = "won"
 					}

@@ -12,9 +12,10 @@ import (
 )
 
 type Fallback struct {
-	Name    string
-	Client  SSH
-	MaxJobs int
+	Name     string
+	Client   SSH
+	MaxJobs  int
+	Activate func() error // start lease renewal after the worker reserves a slot
 }
 
 var errUnavailable = errors.New("builder unavailable")
@@ -22,13 +23,8 @@ var errUnavailable = errors.New("builder unavailable")
 func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request) (*session, error) {
 	client := f.Client
 	client.Stderr = stderr
-	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := client.deployCommand(deployCtx, req.Argv)
-	cancel()
+	d, err := client.deployCommand(ctx, req.Argv)
 	if err != nil {
-		if client.admission != nil && errors.Is(err, errUnavailable) {
-			client.admission.Status = string(worker.Unavailable)
-		}
 		return nil, err
 	}
 	req.Fallback, req.MaxJobs = true, f.MaxJobs

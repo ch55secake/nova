@@ -247,7 +247,9 @@ source and caches remain on the machine, and idle time may be billed.
 Nova appends the lease ID to all four hooks. `create` and `renew` must set a
 server-side lifetime of `NOVA_LEASE_TTL_SECONDS` seconds (whole seconds,
 minimum one minute). Nova renews during long builds and after the last user
-finishes, including on failure or cancellation. No local daemon is required.
+finishes, including on failure or cancellation. An automatic overflow
+candidate starts renewing only after it passes tool checks and reserves
+a slot. No local daemon is required.
 `check` returns 0 for a usable machine, 3 only for confirmed expiry, and any
 other nonzero status for an error. Only confirmed expiry allows replacement.
 Nova runs `destroy` to clean up expired or incomplete leases before replacing

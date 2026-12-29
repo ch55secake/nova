@@ -180,9 +180,6 @@ func (p pool) acquire(ctx context.Context, s sessionState) (sessionState, error)
 			return s, err
 		}
 		if ok {
-			if time.Until(s.Expires) < p.ttl/2 {
-				return s, p.renew(ctx, s)
-			}
 			return s, nil
 		}
 		if err := p.remove(ctx, s); err != nil {
@@ -214,7 +211,43 @@ func (p pool) acquire(ctx context.Context, s sessionState) (sessionState, error)
 	return s, nil
 }
 
-func (p pool) run(ctx context.Context, execute func(config.Builder) error) (result error) {
+func (p pool) run(ctx context.Context, execute func(config.Builder) error) error {
+	return p.withLease(ctx, func(b config.Builder, activate func() error) error {
+		if err := activate(); err != nil {
+			return err
+		}
+		return execute(b)
+	})
+}
+
+func (p pool) renewIfNeeded(ctx context.Context, id string) error {
+	return p.locked(ctx, func(current sessionState) error {
+		if current.ID == id && time.Until(current.Expires) <= p.ttl/2 {
+			return p.renew(ctx, current)
+		}
+		return nil
+	})
+}
+
+func (p pool) heartbeat(ctx context.Context, id string, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(p.ttl / 4)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := p.renewIfNeeded(ctx, id); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintln(p.diag, err)
+			}
+		}
+	}
+}
+
+// Hold the shared usage lock throughout admission, but only start renewing
+// once the caller has a usable builder. A bad tool must not keep a VM alive.
+func (p pool) withLease(ctx context.Context, execute func(config.Builder, func() error) error) (result error) {
 	var s sessionState
 	var use *os.File
 	err := p.locked(ctx, func(current sessionState) error {
@@ -229,46 +262,34 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 	if err != nil {
 		return err
 	}
-	// Renew long builds too. Concurrent users recheck the persisted deadline
-	// under the gate, so only one of them needs to extend the remote lease.
+	defer func() { _ = use.Close() }()
 	keep, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
+	var done chan struct{}
 	var warnings bytes.Buffer
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(p.ttl / 4)
-		defer ticker.Stop()
-		hb := p
-		hb.diag = &warnings
-		for {
-			select {
-			case <-keep.Done():
-				return
-			case <-ticker.C:
-				err := hb.locked(keep, func(current sessionState) error {
-					if current.ID == s.ID && time.Until(current.Expires) <= p.ttl/2 {
-						return hb.renew(keep, current)
-					}
-					return nil
-				})
-				if err != nil && keep.Err() == nil {
-					fmt.Fprintln(&warnings, err)
-				}
+	activate := func() error {
+		if time.Until(s.Expires) <= p.ttl/2 {
+			if err := p.renewIfNeeded(ctx, s.ID); err != nil {
+				return err
 			}
 		}
-	}()
+		done = make(chan struct{})
+		hb := p
+		hb.diag = &warnings
+		go hb.heartbeat(keep, s.ID, done)
+		return nil
+	}
 	defer func() {
 		stop()
+		if done == nil {
+			return
+		}
 		<-done
 		_, _ = io.Copy(p.diag, &warnings)
 		if p.beforeCreate != nil && (ctx.Err() != nil || result != nil) {
-			// Losing or incompatible reservations must not extend idle lifetime.
-			_ = use.Close()
 			return
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		defer func() { _ = use.Close() }()
 		err := p.locked(cleanup, func(current sessionState) error {
 			if err := syscall.Flock(int(use.Fd()), syscall.LOCK_UN); err != nil {
 				return err
@@ -292,7 +313,7 @@ func (p pool) run(ctx context.Context, execute func(config.Builder) error) (resu
 		builder.NativeBoat = true
 		builder.SSHConfig = p.boat().SSHConfig(s.ID)
 	}
-	return execute(builder)
+	return execute(builder, activate)
 }
 
 func (p pool) manage(ctx context.Context, action string, out io.Writer) error {

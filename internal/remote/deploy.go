@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ch55secake/nova/internal/worker"
 	"github.com/ch55secake/nova/internal/workspace"
@@ -77,8 +78,14 @@ func (s SSH) checkRequirements(ctx context.Context, platform string) error {
 }
 
 func (s *SSH) deployCommand(ctx context.Context, argv []string) (Deployment, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	s.boatNix = s.NativeBoat && needsNix(argv, s.Requirements.Tools)
-	return s.Deploy(ctx)
+	d, err := s.Deploy(ctx)
+	if s.admission != nil && errors.Is(err, errUnavailable) {
+		s.admission.Status = string(worker.Unavailable)
+	}
+	return d, err
 }
 
 // Store only the stage. SSH and provider errors can contain sensitive data.
