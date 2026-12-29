@@ -135,6 +135,12 @@ func (s *session) reserve(parent context.Context, fallback *Fallback, overflow O
 			if err := c.waitForSlot(); err != nil {
 				return c.finish(err)
 			}
+			if f.Activate != nil {
+				if err := f.Activate(); err != nil {
+					c.failure(cloudCtx, "lease renewal")
+					return c.finish(err)
+				}
+			}
 			select {
 			case <-cloudCtx.Done():
 				return c.finish(cloudCtx.Err())

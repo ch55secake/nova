@@ -12,9 +12,10 @@ import (
 )
 
 type Fallback struct {
-	Name    string
-	Client  SSH
-	MaxJobs int
+	Name     string
+	Client   SSH
+	MaxJobs  int
+	Activate func() error // start lease renewal after the worker reserves a slot
 }
 
 var errUnavailable = errors.New("builder unavailable")
@@ -22,13 +23,8 @@ var errUnavailable = errors.New("builder unavailable")
 func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request) (*session, error) {
 	client := f.Client
 	client.Stderr = stderr
-	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := client.Deploy(deployCtx)
-	cancel()
+	d, err := client.deployCommand(ctx, req.Argv)
 	if err != nil {
-		if client.admission != nil && errors.Is(err, errUnavailable) {
-			client.admission.Status = string(worker.Unavailable)
-		}
 		return nil, err
 	}
 	req.Fallback, req.MaxJobs = true, f.MaxJobs
@@ -66,6 +62,9 @@ func (s *session) readOffer() error {
 	case worker.Reserved, worker.Busy:
 		return nil
 	case worker.Unavailable:
+		if s.admission != nil {
+			s.admission.Failure = "command lookup"
+		}
 		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
 	case worker.LowSpace:
 		return fmt.Errorf("%w: %s below %d GiB free after cleanup; check nova storage", errUnavailable, s.Host, s.req.Storage.FreeGiB)

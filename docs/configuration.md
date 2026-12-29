@@ -247,7 +247,9 @@ source and caches remain on the machine, and idle time may be billed.
 Nova appends the lease ID to all four hooks. `create` and `renew` must set a
 server-side lifetime of `NOVA_LEASE_TTL_SECONDS` seconds (whole seconds,
 minimum one minute). Nova renews during long builds and after the last user
-finishes, including on failure or cancellation. No local daemon is required.
+finishes, including on failure or cancellation. An automatic overflow
+candidate starts renewing only after it passes tool checks and reserves
+a slot. No local daemon is required.
 `check` returns 0 for a usable machine, 3 only for confirmed expiry, and any
 other nonzero status for an error. Only confirmed expiry allows replacement.
 Nova runs `destroy` to clean up expired or incomplete leases before replacing
@@ -424,6 +426,15 @@ the host key through the authenticated API and uses api.ipify.org to
 restrict inbound access to your public IPv4 address. The default idle
 timeout is two hours. Override `idle_timeout` under `[providers.boat]`
 in user policy if needed.
+
+`warm` means SSH, Git and rsync are available. For a direct `nix` command
+or a declared Nix tool, Nova also checks Nix before offering the Linux
+VM. If missing, it verifies the pinned x86_64 Linux release and installs
+it once per VM in single-user mode (using `sudo` only to create `/nix`).
+Flakes and `nix-command` are enabled for that request. Shell wrappers
+can declare `--requires nix`. The first download and cold flake
+dependencies can take time. A setup failure leaves permanent reservations
+live; `nova history show ID` reports the failed admission stage.
 
 If you already use the [Python adapter](../contrib/providers/boat.py),
 successful login switches `boat` to the native provider, preserving the

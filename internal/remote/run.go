@@ -62,27 +62,29 @@ func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest,
 			return s.schedule(ctx, Deployment{Platform: s.reuse.platform, Reused: true}, req, run, streams, fallback)
 		}
 	}
-	overflow := s.Overflow
-	deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	d, err := s.Deploy(deployCtx)
-	cancel()
-	if errors.Is(err, errUnavailable) && ctx.Err() == nil && fallback != nil && len(outputs) == 0 {
-		run.Admissions = append(run.Admissions, build.Admission{Builder: run.Builder, Status: string(worker.Unavailable)})
+	for {
+		// Explicit leases also need a record if setup fails before scheduling.
+		s.admission = &build.Admission{Builder: run.Builder, Status: "no offer"}
+		d, err := s.deployCommand(ctx, run.Argv)
+		if err == nil {
+			s.authorizeShared(&req)
+			return s.schedule(ctx, d, req, run, streams, fallback)
+		}
+		if ctx.Err() != nil {
+			return 0, err
+		}
+		run.Admissions = append(run.Admissions, *s.admission)
+		if !errors.Is(err, errUnavailable) || fallback == nil || len(outputs) != 0 {
+			return 0, err
+		}
 		_, _ = fmt.Fprintf(s.Stderr, "nova: %v; trying %s\n", err, fallback.Name)
+		overflow := s.Overflow
 		s = fallback.Client
 		s.Overflow = overflow
-		deployCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		d, err = s.Deploy(deployCtx)
 		run.Builder = fallback.Name
 		req.Fallback, req.MaxJobs = true, fallback.MaxJobs
 		fallback = nil
 	}
-	if err != nil {
-		return 0, err
-	}
-	s.authorizeShared(&req)
-	return s.schedule(ctx, d, req, run, streams, fallback)
 }
 
 // Check the winning SSH route, not just the registration or preferred alias.
@@ -206,9 +208,7 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 		// An idle SSH connection may have gone away. No inventory or
 		// start message has been sent, so a fresh reservation is safe.
 		s.restoreRoutes()
-		deployCtx, stop := context.WithTimeout(ctx, time.Minute)
-		fresh, err := s.Deploy(deployCtx)
-		stop()
+		fresh, err := s.deployCommand(ctx, req.Argv)
 		if err != nil {
 			return nil, err
 		}

@@ -54,6 +54,7 @@ type Admission struct {
 	Ahead      int    `json:"ahead,omitempty"`
 	OtherHosts int    `json:"other_hosts,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	Failure    string `json:"failure,omitempty"`
 }
 
 type Run struct {

@@ -137,7 +137,7 @@ func (opts runOptions) runCommand(cmd *cobra.Command, name string, builder, alte
 			return err
 		}
 		connect := func(b config.Builder) remote.SSH {
-			return remote.SSH{Multiplex: opts.lease == nil, VerifyArtifact: opts.verifyArtifact, Host: b.Host, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
+			return remote.SSH{Multiplex: opts.lease == nil, VerifyArtifact: opts.verifyArtifact, Host: b.Host, NativeBoat: b.NativeBoat, SSHConfig: b.SSHConfig, Routes: b.Routes, Storage: b.Storage, Requirements: requirements, Stderr: cmd.ErrOrStderr()}
 		}
 		primary := connect(builder)
 		scan := func() error {

@@ -32,6 +32,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 	t.Run("shared results", func(t *testing.T) { testSharedResults(t, client, other, d) })
 	t.Run("workspace affinity", func(t *testing.T) { testAffinity(t, client, other, d) })
 	t.Run("split pressure", func(t *testing.T) { testSplitPressure(t, client, other, d) })
+	t.Run("Boat Nix failure", func(t *testing.T) { testBoatNixFailure(t, client, d) })
 	t.Run("withdraw and recover", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
@@ -72,14 +73,14 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			t.Fatalf("next job: %d, %v, %s", code, err, run.Builder)
 		}
 		want := build.Admission{Builder: "primary", Status: "reserved", Limit: 1, Used: 1, Reason: "capacity"}
-		if len(run.Admissions) != 2 || run.Admissions[0] != want || run.Admissions[1] != (build.Admission{Builder: "alternate", Status: "unavailable"}) {
+		if len(run.Admissions) != 2 || run.Admissions[0] != want || run.Admissions[1] != (build.Admission{Builder: "alternate", Status: "unavailable", Failure: "required tools"}) {
 			t.Fatalf("unexpected admission records: %+v", run.Admissions)
 		}
 		if paths, err := filepath.Glob(tickets); err != nil || len(paths) != 0 {
 			t.Fatalf("tickets after recovery: %v, %v", paths, err)
 		}
 	})
-	for _, mode := range []string{"cloud", "permanent", "provider failure", "fallback idle"} {
+	for _, mode := range []string{"cloud", "permanent", "provider failure", "renewal failure", "fallback idle"} {
 		t.Run("overflow "+mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -108,8 +109,13 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			ended := make(chan struct{})
 			overflow := func(ctx context.Context, _ io.Writer, _ Demand, take func(Fallback) error) error {
 				defer close(ended)
-				if mode == "cloud" {
-					return take(Fallback{Name: "ephemeral:vm", Client: SSH{Host: "vm", Stderr: io.Discard}})
+				if mode == "cloud" || mode == "renewal failure" {
+					vm := Fallback{Name: "ephemeral:vm", Client: SSH{Host: "vm", Stderr: io.Discard}}
+					if mode == "renewal failure" {
+						defer unblock()
+						vm.Activate = func() error { return io.ErrUnexpectedEOF }
+					}
+					return take(vm)
 				}
 				if mode == "fallback idle" {
 					t.Error("idle fallback triggered provisioning")

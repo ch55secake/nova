@@ -66,6 +66,9 @@ func TestOverflowPolicy(t *testing.T) {
 				if f.Client.Requirements.Platform != "linux/amd64" || f.Name != "ephemeral:test" {
 					return fmt.Errorf("wrong overflow: %v", f.Name)
 				}
+				if err := f.Activate(); err != nil {
+					return err
+				}
 				hosts <- f.Client.Host
 				select {
 				case <-ctx.Done():
@@ -102,12 +105,41 @@ func TestOverflowPolicy(t *testing.T) {
 	if v := stats(); v.Starts != 1 || v.Wins != 2 || v.Reused != 1 || v.Pressure != 1 || v.Provision == 0 {
 		t.Fatal(v)
 	}
+	// A rejected warm VM must still expire, even if it is due for renewal.
+	expires := time.Now().Add(time.Minute)
+	if err := p.locked(ctx, func(s sessionState) error {
+		s.Expires = expires
+		return p.save(s)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := waiter("one", "two")(ctx, io.Discard, nil, func(remote.Fallback) error {
+		return io.ErrUnexpectedEOF
+	}); err != io.ErrUnexpectedEOF {
+		t.Fatalf("failed admission: %v", err)
+	}
+	if err := p.locked(ctx, func(s sessionState) error {
+		if !s.Expires.Equal(expires) {
+			t.Fatal("failed reservation extended the lease")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// A single waiter may use idle capacity even after exhausting its budget.
 	if err := waiter("one", "two")(ctx, io.Discard, nil, func(f remote.Fallback) error {
 		if f.Client.Host != host {
 			t.Fatal("did not reuse existing lease")
 		}
-		return nil
+		if err := f.Activate(); err != nil {
+			return err
+		}
+		return p.locked(ctx, func(s sessionState) error {
+			if !s.Expires.After(expires) {
+				t.Fatal("accepted reservation did not renew before execution")
+			}
+			return nil
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
