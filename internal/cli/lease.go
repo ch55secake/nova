@@ -70,8 +70,8 @@ func (h hooks) call(ctx context.Context, argv []string, id string, timeout time.
 func newLeaseID() string { return "nova-" + strings.ToLower(rand.Text()) }
 
 func (p pool) saveLogin(ctx context.Context, tokens boat.Tokens) error {
-	return p.locked(ctx, func(sessionState) error {
-		if err := p.boat().Save(tokens); err != nil {
+	return p.locked(ctx, func(s sessionState) error {
+		if err := p.boat().SaveLogin(ctx, s.ID, tokens); err != nil {
 			return err
 		}
 		if p.provider == "boat" && p.BoatClientID == config.BoatClientID {

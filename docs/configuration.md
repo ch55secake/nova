@@ -417,6 +417,10 @@ Login opens a browser and listens on a temporary loopback port. Grant
 `exec` and `network.write`. Nova stores the grant in macOS Keychain or
 Linux Secret Service and rotates tokens under the provider lock. If login
 is required again, background builds keep waiting on permanent builders.
+With an active lease, Nova checks that the new login can read the same
+sandbox and its lease label before saving the grant. For an interrupted
+creation, Nova checks the label and any usable part of the saved ID.
+If verification fails, Nova keeps the current credentials and provider.
 Stop the lease before switching accounts or revoking access. Provisioning
 can incur charges; automatic overflow still requires the autoscaling policy
 above with `provider = "boat"`.
