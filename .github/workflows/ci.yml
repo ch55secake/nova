@@ -44,6 +44,7 @@ jobs:
           path: |
             ${{ steps.go.outputs.GOMODCACHE }}
             ${{ steps.go.outputs.GOCACHE }}
+            ${{ matrix.check == 'lint' && '~/.cache/golangci-lint' || '' }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.check }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.check }}-
       - if: matrix.check != 'lint'
@@ -68,6 +69,8 @@ jobs:
         with:
           version: v2.14.0
           args: --timeout=5m
+          # Restore analysis alongside compiler objects for the same Go patch.
+          skip-cache: true
 
   vulnerability-scan:
     name: vulnerability-scan
