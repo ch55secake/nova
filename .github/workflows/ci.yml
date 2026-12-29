@@ -27,14 +27,15 @@ jobs:
           - { group: build-and-test, check: test }
           - { group: lint, check: lint }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        id: go
-        with:
-          go-version: '1.26.x'
-          cache: false
+      - parallel:
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+            with:
+              persist-credentials: false
+          - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+            id: go
+            with:
+              go-version: '1.26.x'
+              cache: false
 
       # The cross-build, coverage and lint jobs compile different objects.
       # A single immutable key lets only the first finisher warm its cache.
