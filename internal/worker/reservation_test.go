@@ -11,10 +11,70 @@ import (
 )
 
 func TestAdmissionOrder(t *testing.T) {
-	order, _ := orderedBurst(t, 20)
+	order, _ := orderedBurst(t, make([]string, 20))
 	if !slices.IsSorted(order) {
 		t.Fatalf("waiters overtook each other: %v", order)
 	}
+}
+
+func TestHostTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		origins []string
+		want    []int
+	}{
+		{"two bursts", []string{"a", "a", "a", "b", "b", "b"}, []int{0, 3, 1, 4, 2, 5}},
+		{"three hosts", []string{"a", "a", "a", "b", "b", "c", "c"}, []int{0, 3, 5, 1, 4, 6, 2}},
+		{"one host", []string{"a", "a", "a"}, []int{0, 1, 2}},
+		{"older worker", []string{"a", "a", "", "b"}, []int{0, 1, 2, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := orderedBurst(t, tc.origins); !slices.Equal(got, tc.want) {
+				t.Fatalf("admitted %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostTurnsSkipBlockedAndWithdrawn(t *testing.T) {
+	slots := t.TempDir()
+	blocker, err := reserve(t.Context(), slots, t.TempDir(), 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queued []*waiter
+	for _, host := range []string{"a", "a", "b", "b", "c"} {
+		q := &waiter{queueRequest: queueRequest{Origin: host, Worktree: t.TempDir(), MaxJobs: 1}}
+		defer q.leave()
+		if r, info, err := q.turn(slots); err != nil || r != nil || info.Ahead != len(queued) || (host == "c" && info.OtherHosts != 2) {
+			t.Fatalf("failed to queue %s: %+v, %v", host, info, err)
+		}
+		queued = append(queued, q)
+	}
+	blocker.release()
+	take := func(i int) {
+		t.Helper()
+		r, info, err := queued[i].turn(slots)
+		if err != nil || r == nil {
+			t.Fatalf("request %d stranded: %+v, %v", i, info, err)
+		}
+		r.release()
+	}
+	take(0)
+	queued[2].leave()
+	lock, err := tryLock(filepath.Join(queued[3].Worktree, "0.lock"))
+	if err != nil || lock == nil {
+		t.Fatal(err)
+	}
+	take(4)
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r, info, err := queued[1].turn(slots); err != nil || r != nil || info.Reason != "other host's turn" {
+		t.Fatalf("passed runnable host: %+v, %v", info, err)
+	}
+	take(3)
+	take(1)
 }
 
 func TestLightAdmission(t *testing.T) {
@@ -111,7 +171,7 @@ func TestAdmissionEligibility(t *testing.T) {
 
 // Start one waiter at a time behind a held slot. The busy notice establishes
 // arrival order without assuming anything about goroutine scheduling.
-func orderedBurst(t testing.TB, n int) ([]int, []time.Duration) {
+func orderedBurst(t testing.TB, origins []string) ([]int, []time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -126,14 +186,15 @@ func orderedBurst(t testing.TB, n int) ([]int, []time.Duration) {
 		r   *reservation
 		err error
 	}
-	done := make(chan result, n)
-	for i := range n {
+	done := make(chan result, len(origins))
+	for i, host := range origins {
 		queued := make(chan struct{})
 		go func() {
-			r, err := reserve(ctx, slots, filepath.Join(base, fmt.Sprint(i)), 1, func(QueueInfo) error {
+			req := queueRequest{Worktree: filepath.Join(base, fmt.Sprint(i)), MaxJobs: 1, Origin: host}
+			r, err := reserveRequest(ctx, slots, req, func(QueueInfo) error {
 				close(queued)
 				return nil
-			})
+			}, pressureStream{})
 			done <- result{i, r, err}
 		}()
 		select {
@@ -147,7 +208,7 @@ func orderedBurst(t testing.TB, n int) ([]int, []time.Duration) {
 	blocker.release()
 	var order []int
 	var waits []time.Duration
-	for range n {
+	for range origins {
 		got := <-done
 		if got.err != nil {
 			t.Fatal(got.err)
@@ -159,11 +220,37 @@ func orderedBurst(t testing.TB, n int) ([]int, []time.Duration) {
 	return order, waits
 }
 
+func BenchmarkHostTurns(b *testing.B) {
+	for _, shared := range []bool{false, true} {
+		b.Run(fmt.Sprintf("shared=%t", shared), func(b *testing.B) {
+			var waits []time.Duration
+			origins := make([]string, 20)
+			for i := range origins {
+				origins[i] = "a"
+				if shared && i >= 16 {
+					origins[i] = "b"
+				}
+			}
+			for b.Loop() {
+				order, elapsed := orderedBurst(b, origins)
+				for i, id := range order {
+					if id >= 16 {
+						waits = append(waits, elapsed[i])
+						break
+					}
+				}
+			}
+			slices.Sort(waits)
+			b.ReportMetric(waits[len(waits)/2].Seconds()*1000, "ms-to-second-host")
+		})
+	}
+}
+
 func BenchmarkAdmissionOrder(b *testing.B) {
 	var waits []time.Duration
 	var overtakes int
 	for range b.N {
-		order, elapsed := orderedBurst(b, 20)
+		order, elapsed := orderedBurst(b, make([]string, 20))
 		waits = append(waits, elapsed...)
 		for i, id := range order {
 			for _, later := range order[:i] {

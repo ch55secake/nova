@@ -200,7 +200,11 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 	for _, a := range r.Admissions {
 		detail := strings.ReplaceAll(a.Status, "_", " ")
 		if a.Reason != "" {
-			detail = fmt.Sprintf("%s (%d/%d slots in use, %d ahead); last offer: %s", a.Reason, a.Used, a.Limit, a.Ahead, detail)
+			ahead := fmt.Sprintf("%d ahead", a.Ahead)
+			if a.OtherHosts > 0 {
+				ahead = fmt.Sprintf("%d earlier, other submitting hosts: %d", a.Ahead, a.OtherHosts)
+			}
+			detail = fmt.Sprintf("%s (%d/%d slots in use, %s); last offer: %s", a.Reason, a.Used, a.Limit, ahead, detail)
 		} else if a.Limit > 0 {
 			detail += fmt.Sprintf(" (limit %d)", a.Limit)
 		}

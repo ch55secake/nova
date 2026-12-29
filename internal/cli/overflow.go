@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -36,8 +37,12 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 		primary, alternate = alternate, primary
 	}
 	fleet := primary + "/" + alternate
+	// Only a matching policy and fleet can contribute to a shared trigger.
+	// In particular, observations never cause a paid start on another host.
+	group := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s/%s/%s/%t/%d/%s",
+		fleet, a.Provider, a.Platform, a.Observe, a.MinQueued, a.Pressure)))
 	req.Platform = a.Platform
-	return func(ctx context.Context, diag io.Writer, reserve func(remote.Fallback) error) error {
+	return func(ctx context.Context, diag io.Writer, demand remote.Demand, reserve func(remote.Fallback) error) error {
 		if id == 0 {
 			return fmt.Errorf("no build history; staying on permanent builders")
 		}
@@ -92,11 +97,19 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 				return "", nil
 			}
 			_, sustained, err := q.Demand(ctx, a.MinQueued)
-			if err == nil && a.Predictive && sustained >= time.Second && sustained < pressure && prediction.Earlier(time.Since(started)) {
+			if err != nil {
+				return "", err
+			}
+			if a.Predictive && sustained >= time.Second && sustained < pressure && prediction.Earlier(time.Since(started)) {
 				return "predictive", nil
 			}
-			if err != nil || sustained < pressure {
-				return "", err
+			if sustained < pressure {
+				if demand == nil || a.MinQueued < 2 || demand(ctx, group, a.MinQueued, short) < pressure {
+					return "", nil
+				}
+				if !short {
+					return "shared pressure", nil
+				}
 			}
 			if short {
 				return "short job", nil
@@ -129,9 +142,15 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			why, err := reason()
-			if err != nil {
-				return err
+			// A warm lease needs no pressure proof or extra round trip.
+			_, statErr := os.Stat(filepath.Join(p.dir, "session.json"))
+			warm := !a.Observe && statErr == nil
+			var why string
+			if !warm {
+				why, err = reason()
+				if err != nil {
+					return err
+				}
 			}
 			if why == "short job" {
 				if err := q.Trigger(why); err != nil {
@@ -149,7 +168,7 @@ func autoOverflow(policy config.Policy, id int64, primary, alternate string, req
 					_, _ = fmt.Fprintf(diag, "nova: %s; would request %s (observe only)\n", why, a.Provider)
 					return nil
 				}
-			} else if _, statErr := os.Stat(filepath.Join(p.dir, "session.json")); why != "" || statErr == nil {
+			} else if why != "" || warm {
 				err = p.run(ctx, func(b config.Builder) error {
 					if !creating.IsZero() {
 						provision = time.Since(creating)
@@ -197,6 +216,9 @@ func scaleStats(cmd *cobra.Command, f history.Filter) error {
 	}
 	for _, v := range stats {
 		cmd.Printf("%s: %d queued, %d pressure, %d max wait, %d short jobs deferred, %d would start\n", v.Provider, v.Waits, v.Pressure, v.MaxWait, v.Deferred, v.Predicted)
+		if v.Shared > 0 {
+			cmd.Printf("  Pressure triggers using other hosts: %d\n", v.Shared)
+		}
 		cmd.Printf("  %d start attempts, %d overflow builds (%d warm), %d failures, %d limited\n", v.Starts, v.Wins, v.Reused, v.Errors, v.Limited)
 		if v.Provision > 0 {
 			cmd.Printf("  Mean provisioning time: %s\n", duration(v.Provision))

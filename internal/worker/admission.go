@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,8 +15,10 @@ import (
 
 type queueRequest struct {
 	Worktree string
+	Origin   string
 	MaxJobs  int
 	Light    bool
+	Demand   *demand `json:",omitempty"`
 }
 
 func (r queueRequest) limit(auto func() Capacity) int {
@@ -35,6 +38,7 @@ func (r queueRequest) replicas(auto func() Capacity, used int) int {
 type waiter struct {
 	queueRequest
 	ticket *os.File
+	depth  int // earlier tickets from this host at the last live scan
 }
 
 func (q *waiter) leave() {
@@ -61,7 +65,16 @@ func (q *waiter) join(slots string, last uint64) error {
 	return json.NewEncoder(f).Encode(q.queueRequest)
 }
 
-func earlierRequest(path string) (*queueRequest, error) {
+func ticketNumber(name string) (uint64, bool) {
+	number, ok := strings.CutPrefix(name, "wait-")
+	if !ok || len(number) != 20 {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(number, 10, 64)
+	return n, err == nil
+}
+
+func liveRequest(path string) (*queueRequest, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil, nil // cancellation or a fallback win during the scan
@@ -118,9 +131,13 @@ func (q *waiter) admit(slots string, auto func() Capacity) (r *reservation, info
 	if slot == nil || info.Used >= info.Limit {
 		info.Reason = "capacity"
 	}
-	last, err := q.checkAhead(slots, entries, &info, auto)
+	last, waiting, err := q.queue(slots, entries, &info)
 	if err != nil {
 		return nil, info, err
+	}
+	var turns []string
+	if info.Reason == "" && len(waiting) != 0 {
+		turns = q.checkTurn(slots, waiting, &info, auto)
 	}
 	if info.Reason == "" {
 		// Prefer the warm primary even when another worktree owns slot zero.
@@ -129,58 +146,115 @@ func (q *waiter) admit(slots string, auto func() Capacity) (r *reservation, info
 			return nil, info, err
 		}
 		if tree != nil {
+			if len(turns) != 0 {
+				// An interrupted write loses only scheduling history, never
+				// the authoritative ticket, slot or replica locks.
+				data, _ := json.Marshal(turns)
+				_ = os.WriteFile(filepath.Join(slots, "turns"), data, 0o600)
+			} else if q.ticket != nil && len(waiting) == 0 {
+				_ = os.Remove(filepath.Join(slots, "turns"))
+			}
+			q.leave()
 			return &reservation{slot, tree, index, info.Limit}, info, nil
 		}
 		info.Reason = "workspace"
 	}
 	if q.ticket == nil {
+		if info.Ahead == 0 {
+			_ = os.Remove(filepath.Join(slots, "turns"))
+		}
 		err = q.join(slots, last)
 	}
 	return nil, info, err
 }
 
-// A lower job limit or a workspace held by cleanup must not strand slots.
-// In sorted ticket order, yield to the first request that could run now.
-func (q *waiter) checkAhead(slots string, entries []os.DirEntry, info *QueueInfo, auto func() Capacity) (uint64, error) {
+// Read later tickets too when a slot opens: another host may be due a
+// turn. A blocked worker only needs an approximate position for its timer
+// after sending the first snapshot.
+func (q *waiter) queue(slots string, entries []os.DirEntry, info *QueueInfo) (uint64, []queueRequest, error) {
 	var last uint64
+	var waiting []queueRequest
+	earlier := true
 	for _, entry := range entries {
 		name := entry.Name()
 		if q.ticket != nil && name == filepath.Base(q.ticket.Name()) {
-			break
-		}
-		number, ok := strings.CutPrefix(name, "wait-")
-		if !ok || len(number) != 20 {
+			if info.Reason != "" {
+				break
+			}
+			earlier = false
 			continue
 		}
-		n, err := strconv.ParseUint(number, 10, 64)
-		if err != nil {
+		n, ok := ticketNumber(name)
+		if !ok {
 			continue
 		}
 		last = n
-		// Count live tickets on arrival. On subsequent polls a blocked
-		// worker only needs an approximate position for its retry timer.
 		if info.Reason != "" && q.ticket != nil {
 			info.Ahead++
 			continue
 		}
-		req, err := earlierRequest(filepath.Join(slots, name))
+		req, err := liveRequest(filepath.Join(slots, name))
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		if req == nil {
 			continue
 		}
-		info.Ahead++
-		if info.Reason != "" {
-			continue
+		if earlier {
+			info.Ahead++
 		}
-		limit := req.limit(auto)
-		if info.Used >= limit {
+		waiting = append(waiting, *req)
+	}
+	if q.ticket == nil || info.Reason == "" {
+		q.depth = 0
+		others := make(map[string]bool)
+		for _, req := range waiting[:info.Ahead] {
+			if q.Origin == "" || req.Origin == "" || req.Origin == q.Origin {
+				q.depth++
+			} else {
+				others[req.Origin] = true
+			}
+		}
+		info.OtherHosts = len(others)
+	}
+	return last, waiting, nil
+}
+
+// Least recently served host first, then oldest eligible ticket. Keep only
+// origins still in contention. If an older worker is present, everyone must
+// use FIFO: it cannot yield to or pass a later ticket based on host turns.
+func (q *waiter) checkTurn(slots string, waiting []queueRequest, info *QueueInfo, auto func() Capacity) []string {
+	hosts := map[string]bool{q.Origin: true}
+	for _, req := range waiting {
+		hosts[req.Origin] = true
+	}
+	var turns []string
+	if !hosts[""] && len(hosts) > 1 {
+		if data, err := os.ReadFile(filepath.Join(slots, "turns")); err == nil {
+			if json.Unmarshal(data, &turns) != nil {
+				turns = nil
+			}
+		}
+	}
+	rank := slices.Index(turns, q.Origin)
+	blockSurplus := false
+	for i, req := range waiting {
+		if info.Used >= req.limit(auto) {
 			// Do not continually refill a surplus slot ahead of an older
 			// job that needs the running count to drain.
-			if q.Light && q.MaxJobs == 0 && req.MaxJobs == 0 && info.Used >= auto().Jobs() {
-				info.Reason = "earlier request"
+			if req.MaxJobs == 0 {
+				blockSurplus = true
+				if i < info.Ahead && q.Light && q.MaxJobs == 0 {
+					info.Reason = "earlier request"
+					return nil
+				}
 			}
+			continue
+		}
+		if blockSurplus && req.Light && req.MaxJobs == 0 {
+			continue
+		}
+		if other := slices.Index(turns, req.Origin); other > rank || other == rank && i >= info.Ahead {
 			continue
 		}
 		// A broken worktree fails its own request, not the whole queue.
@@ -188,7 +262,15 @@ func (q *waiter) checkAhead(slots string, entries []os.DirEntry, info *QueueInfo
 		if err == nil && tree != nil {
 			_ = tree.Close()
 			info.Reason = "earlier request"
+			if i >= info.Ahead {
+				info.Reason = "other host's turn"
+			}
+			return nil
 		}
 	}
-	return last, nil
+	if hosts[""] {
+		return nil
+	}
+	turns = slices.DeleteFunc(turns, func(host string) bool { return host == q.Origin || !hosts[host] })
+	return append(turns, q.Origin)
 }

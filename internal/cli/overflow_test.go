@@ -46,7 +46,7 @@ func TestOverflowPolicy(t *testing.T) {
 	}
 	noReserve := func(remote.Fallback) error { t.Fatal("unexpected reservation"); return nil }
 	policy.Autoscaling.MaxWait = "20ms"
-	if err := waiter("one", "two")(ctx, io.Discard, noReserve); err != nil {
+	if err := waiter("one", "two")(ctx, io.Discard, nil, noReserve); err != nil {
 		t.Fatal(err)
 	}
 	if v := stats(); v.Predicted != 1 || v.MaxWait != 1 || v.Starts != 0 {
@@ -62,7 +62,7 @@ func TestOverflowPolicy(t *testing.T) {
 	done := make(chan error, 2)
 	for _, w := range []remote.Overflow{waiter("one", "two"), waiter("two", "one")} {
 		go func() {
-			done <- w(ctx, io.Discard, func(f remote.Fallback) error {
+			done <- w(ctx, io.Discard, nil, func(f remote.Fallback) error {
 				if f.Client.Requirements.Platform != "linux/amd64" || f.Name != "ephemeral:test" {
 					return fmt.Errorf("wrong overflow: %v", f.Name)
 				}
@@ -103,7 +103,7 @@ func TestOverflowPolicy(t *testing.T) {
 		t.Fatal(v)
 	}
 	// A single waiter may use idle capacity even after exhausting its budget.
-	if err := waiter("one", "two")(ctx, io.Discard, func(f remote.Fallback) error {
+	if err := waiter("one", "two")(ctx, io.Discard, nil, func(f remote.Fallback) error {
 		if f.Client.Host != host {
 			t.Fatal("did not reuse existing lease")
 		}
@@ -115,7 +115,7 @@ func TestOverflowPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy.Autoscaling.MaxWait = "10ms"
-	if err := waiter("one", "two")(ctx, io.Discard, noReserve); err == nil || !strings.Contains(err.Error(), "budget") {
+	if err := waiter("one", "two")(ctx, io.Discard, nil, noReserve); err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Fatal(err)
 	}
 	if v := stats(); v.Limited != 1 || v.Starts != 1 || v.Wins != 3 {
@@ -124,6 +124,71 @@ func TestOverflowPolicy(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(p.home, "events"))
 	if err != nil || strings.Count(string(data), "create ") != 1 {
 		t.Fatalf("%s: %v", data, err)
+	}
+}
+
+func TestSharedPressure(t *testing.T) {
+	p := testPool(t)
+	store, err := history.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	policy := p.policy
+	policy.Autoscaling = config.Autoscaling{Enabled: true, Provider: p.provider, Platform: "linux/amd64",
+		Daily: 1, MinQueued: 2, Pressure: "15s", MaxWait: "45s"}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	run := func(first, second string, demand remote.Demand, reserve func(remote.Fallback) error) error {
+		t.Helper()
+		r := build.Run{Started: time.Now(), Status: build.Queued, Builder: first}
+		if err := store.Save(&r); err != nil {
+			t.Fatal(err)
+		}
+		return autoOverflow(policy, r.ID, first, second, workspace.Requirements{})(ctx, io.Discard, demand, reserve)
+	}
+	noReserve := func(remote.Fallback) error { t.Fatal("unexpected reservation"); return nil }
+	var observeGroup string
+	policy.Autoscaling.Observe = true
+	if err := run("one", "two", func(_ context.Context, group string, _ int, _ bool) time.Duration {
+		observeGroup = group
+		return 15 * time.Second
+	}, noReserve); err != nil {
+		t.Fatal(err)
+	}
+	policy.Autoscaling.Observe = false
+	var liveGroup string
+	polls := 0
+	if err := run("two", "one", func(_ context.Context, group string, minimum int, short bool) time.Duration {
+		polls++
+		if group == "" || group == observeGroup || minimum != 2 || short {
+			t.Fatal("wrong pressure scope")
+		}
+		liveGroup = group
+		if polls == 2 {
+			cancel() // demand disappears at the locked recheck
+			return 0
+		}
+		return 15 * time.Second
+	}, noReserve); err != context.Canceled || polls != 2 {
+		t.Fatalf("recheck: %v, polls=%d", err, polls)
+	}
+	if _, err := os.Stat(filepath.Join(p.home, "events")); !os.IsNotExist(err) {
+		t.Fatal("provider invoked for withdrawn or observe-only demand")
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := run("one", "two", func(_ context.Context, group string, _ int, _ bool) time.Duration {
+		if group != liveGroup {
+			t.Fatal("reversed preference split the fleet")
+		}
+		return 15 * time.Second
+	}, func(f remote.Fallback) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := store.ScaleStats(history.Filter{Limit: 10})
+	if err != nil || len(stats) != 1 || stats[0].Shared != 2 || stats[0].Predicted != 1 || stats[0].Starts != 1 || stats[0].Wins != 1 {
+		t.Fatalf("shared pressure: %+v, %v", stats, err)
 	}
 }
 
@@ -184,7 +249,7 @@ func TestPredictiveOverflow(t *testing.T) {
 		policy.Autoscaling.Observe = observe
 		r := job()
 		used := false
-		err := autoOverflow(policy, r.ID, "two", "one", workspace.Requirements{})(ctx, io.Discard, func(remote.Fallback) error {
+		err := autoOverflow(policy, r.ID, "two", "one", workspace.Requirements{})(ctx, io.Discard, nil, func(remote.Fallback) error {
 			used = true
 			return nil
 		})
@@ -248,7 +313,7 @@ func BenchmarkOverflowTrigger(b *testing.B) {
 				b.StopTimer()
 				r := job()
 				b.StartTimer()
-				if err := autoOverflow(policy, r.ID, "one", "two", workspace.Requirements{})(b.Context(), io.Discard, func(remote.Fallback) error { return nil }); err != nil {
+				if err := autoOverflow(policy, r.ID, "one", "two", workspace.Requirements{})(b.Context(), io.Discard, nil, func(remote.Fallback) error { return nil }); err != nil {
 					b.Fatal(err)
 				}
 				b.StopTimer()

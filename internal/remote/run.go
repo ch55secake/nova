@@ -3,12 +3,15 @@ package remote
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,10 +30,22 @@ type Streams struct {
 	Stderr io.Writer
 }
 
+// All sessions and checkouts on a submitting machine share a turn. Don't
+// disclose the hostname or tie this scheduling hint to workspace identity.
+func originID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return ""
+	}
+	id := sha256.Sum256([]byte("nova-origin\x00" + strings.ToLower(host)))
+	return fmt.Sprintf("%x", id[:16])
+}
+
 // Run keeps SSH's exit status separate from the workload's, including when
 // the workload itself returns 255.
 func (s SSH) Run(ctx context.Context, run *build.Run, source workspace.Manifest, outputs []string, maxJobs int, streams Streams, fallback *Fallback) (int, error) {
 	req := worker.Request{Protocol: worker.Protocol, Argv: run.Argv, Source: source, MaxJobs: maxJobs, Artifacts: outputs, Bench: run.Bench, Profile: run.Profile}
+	req.Origin = originID()
 	req.TrackWorkspace, req.Tools = run.TrackWorkspace, s.Requirements.Tools
 	if len(outputs) != 0 || s.SSHConfig != "" || s.Overflow != nil {
 		s.Batch = nil
@@ -162,6 +177,7 @@ type session struct {
 	SSH
 	writes   *sync.Mutex
 	hint     build.WorkspaceHint
+	probe    *queueProbe
 	wasBusy  bool
 	platform string
 	req      worker.Request
@@ -181,7 +197,7 @@ func (s SSH) start(ctx context.Context, d Deployment, req worker.Request) (*sess
 	if c := s.reuse; c != nil {
 		s.reuse = nil
 		c.SSH, c.req = s, req
-		c.offer, c.hint, c.wasBusy = "", build.WorkspaceHint{}, false
+		c.offer, c.hint, c.wasBusy, c.probe = "", build.WorkspaceHint{}, false, nil
 		c.detach = context.AfterFunc(ctx, c.cancel)
 		chosen, err := c.request()
 		if err == nil || ctx.Err() != nil || errors.Is(err, errUnavailable) {

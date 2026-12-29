@@ -37,13 +37,27 @@ func (f Fallback) open(ctx context.Context, stderr io.Writer, req worker.Request
 
 func (s *session) readOffer() error {
 	var offer worker.SlotOffer
-	if err := s.dec.Decode(&offer); err != nil {
-		return fmt.Errorf("reserve slot on %s: %w", s.Host, err)
+	for {
+		if err := s.dec.Decode(&offer); err != nil {
+			return fmt.Errorf("reserve slot on %s: %w", s.Host, err)
+		}
+		if offer.Status != worker.Pressure || s.probe == nil {
+			break
+		}
+		select {
+		case s.probe.replies <- offer.Sustained:
+		default: // a late reply after the probe was withdrawn
+		}
+		offer = worker.SlotOffer{}
+	}
+	if offer.Status == worker.Busy && s.req.Origin != "" && s.offer == "" {
+		s.probe = &queueProbe{enc: s.enc, replies: make(chan time.Duration, 1)}
 	}
 	if a := s.admission; a != nil {
 		if s.offer == "" {
 			a.Limit, a.Used = offer.Queue.Limit, offer.Queue.Used
 			a.Ahead, a.Reason = offer.Queue.Ahead, offer.Queue.Reason
+			a.OtherHosts = offer.Queue.OtherHosts
 		}
 		a.Status = string(offer.Status)
 	}
@@ -64,6 +78,9 @@ func (s *session) readOffer() error {
 
 func (s *session) waitForSlot() error {
 	if s.offer == worker.Busy {
+		if s.probe != nil {
+			defer s.probe.finish()
+		}
 		if err := s.readOffer(); err != nil {
 			return err
 		}

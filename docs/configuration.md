@@ -285,6 +285,14 @@ or one waiting 45 seconds, with the example limits. Connectivity failure
 alone is not queue pressure. The time limits start at confirmed contention,
 not at CLI launch. No background process runs between builds.
 
+Two computers can meet that threshold together. For example, one eligible
+job from each computer waiting on the same builder account can trigger
+Boat after 15 seconds instead of each waiting 45 seconds. The clients must
+use the same builder names (either preference order), provider, platform,
+`min_queued`, `pressure_duration` and observation mode. Only one submitting
+host acts on split demand. Cancelling a job or winning a slot removes its
+ticket. If shared demand can't be confirmed, local thresholds still apply.
+
 When at least three successful execution times for this exact command,
 checkout and directory and three provider provisioning times are known,
 Nova compares the medians of up to nine recent samples each. Jobs shorter
@@ -298,8 +306,8 @@ enabled autoscaling and respects `observe_only`, the project veto, daily
 budget and short-job rule. The default records forecasts without changing
 the start thresholds. A warm lease still competes immediately.
 
-An early start needs `min_queued` live waiters for at least one second.
-Nova rechecks demand under the provider lock. It requires three successful
+An early predictive start needs `min_queued` local waiters for at least one
+second. Nova rechecks demand under the provider lock. It requires three successful
 cold starts for the provider platform and three successful runs on **each**
 route for the same command, checkout, directory and builder pair in the past
 14 days. It uses up to nine samples per group. The VM must beat both the
@@ -308,8 +316,9 @@ waiting. The comparison favors permanent capacity: lower-quartile waits
 and finishes versus upper-quartile startup plus the slowest observed VM
 sync and execution combined. Sparse history keeps the normal thresholds.
 
-The provider shares one VM across concurrent clients on this account,
-including explicit leases. The only supported `max_instances` is 1.
+Concurrent clients using the same local account share one VM, including
+explicit leases. The only supported `max_instances` is 1 per local pool.
+Sharing a queue does not share provider credentials, leases or daily budgets.
 The automatic attempt budget is per provider in local history, resets at
 UTC midnight, and includes failed and cancelled creates. It does not cap
 manual starts, VM hours or charges. Keep history intact to retain the count.
@@ -323,8 +332,9 @@ nova providers status               # inspect the configured overflow lease
 nova stats --autoscaling --since 24h
 ```
 
-Stats count waiting builds, not unique bursts. Observe-only counts show
-threshold crossings per build, not billable starts. Overflow wins count
+Stats count local waiting builds, not unique bursts. The shared pressure
+count shows how often another host helped meet the threshold. Observe-only
+counts show threshold crossings per build, not billable starts. Overflow wins count
 dispatches, including failed workloads. Use `nova history -b ephemeral:sandbox`
 for build results; it includes explicitly provisioned jobs too.
 When forecasts exist, stats compare projected and actual time to result
@@ -428,12 +438,17 @@ the same checkout. They share the builder account's slots. When all slots
 are busy, the next command waits before syncing. Ctrl+C cancels a queued
 command too.
 
-Each builder account admits the oldest request that can use a slot and a
-workspace replica. Order starts when a worker joins that builder's queue,
-so a job can still run sooner on a free fallback. If a job's limit is too
-low or its replicas are locked, other jobs can use spare capacity while it
-keeps its place. Cancelling or winning on another builder withdraws the
-request automatically.
+When several machines submit jobs to the same builder account, they take
+turns. A burst from ten sessions on one computer gets one turn before the
+other computer's next eligible job. Each turn goes to that machine's oldest
+request that can use a slot and a workspace replica. Running builds finish
+normally. Each builder orders its own queue, so a job can still run sooner
+on a free fallback. A blocked request keeps its place. Cancelling or winning
+on another builder withdraws it automatically.
+
+This works automatically with updated clients on each computer. Sessions
+and worktrees with the same hostname share a turn. Queues that include an
+older ticket without a host identifier use arrival order until it leaves.
 
 New builders use `auto`. The worker budgets four CPUs and 6 GiB of RAM per
 build, based on a clean desktop compilation. It takes the smaller whole
@@ -801,8 +816,10 @@ downloaded.
 For a completed build that queued or tried another builder,
 `nova history show ID` lists each candidate's last offer. For a busy
 candidate it also shows the initial reason for waiting, slots in use,
-job limit and number of earlier requests. `busy` as the last offer means
-the client never saw a later reservation or rejection from that worker.
+job limit, number of earlier requests and how many other submitting hosts
+were queued. The arrival count isn't a prediction of how many turns you'll
+wait. `busy` as the last offer means the client never saw a later reservation
+or rejection from that worker.
 `Builder` identifies where the command ran.
 
 A failed retrieval can follow a successful command. Check the failure phase
