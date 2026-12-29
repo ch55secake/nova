@@ -9,7 +9,7 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
-const Protocol = 19
+const Protocol = 20
 
 type Hello struct {
 	Protocol int      `json:"protocol"`
@@ -18,6 +18,7 @@ type Hello struct {
 }
 
 type Request struct {
+	Origin         string              `json:"origin,omitempty"`
 	Light          build.WorkspaceHint `json:"light,omitzero"`
 	Shared         *config.SharedCache `json:"shared,omitempty"`
 	TrackWorkspace bool                `json:"track_workspace,omitempty"`
@@ -39,31 +40,43 @@ type Request struct {
 type Offer string
 
 type SlotOffer struct {
-	Status Offer               `json:"status"`
-	Hint   build.WorkspaceHint `json:"hint"`
-	Queue  QueueInfo           `json:"queue,omitzero"`
+	Status    Offer               `json:"status"`
+	Hint      build.WorkspaceHint `json:"hint"`
+	Queue     QueueInfo           `json:"queue,omitzero"`
+	Sustained time.Duration       `json:"sustained_ns,omitempty"`
 }
 
 type QueueInfo struct {
-	Limit  int    `json:"limit"`
-	Used   int    `json:"used"`
-	Ahead  int    `json:"ahead"`
-	Reason string `json:"reason,omitempty"`
+	Limit      int    `json:"limit"`
+	Used       int    `json:"used"`
+	Ahead      int    `json:"ahead"`
+	OtherHosts int    `json:"other_hosts,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 const (
 	Busy        Offer = "busy"
+	Pressure    Offer = "pressure"
 	Reserved    Offer = "reserved"
 	Unavailable Offer = "unavailable"
 	LowSpace    Offer = "low_space"
 	MissingTool Offer = "missing_tool"
 )
 
+// The client polls only after all permanent candidates have declined or
+// queued. An empty group withdraws demand without losing the queue ticket.
+type PressureQuery struct {
+	Group   string `json:"group"`
+	Minimum int    `json:"minimum"`
+	Short   bool   `json:"short,omitempty"`
+}
+
 type Prepare struct {
-	Give  []string `json:"give,omitempty"`
-	Take  []string `json:"take,omitempty"`
-	Files []string `json:"files"`
-	Index *string  `json:"index,omitempty"`
+	Pressure *PressureQuery `json:"pressure,omitempty"`
+	Give     []string       `json:"give,omitempty"`
+	Take     []string       `json:"take,omitempty"`
+	Files    []string       `json:"files"`
+	Index    *string        `json:"index,omitempty"`
 	// When requested, one byte vector follows Ready, in Files order.
 	Compare bool `json:"compare,omitempty"`
 }

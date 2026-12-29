@@ -134,6 +134,9 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 			mode = "preferred"
 		}
 		d.field("Primary", candidate(name, req.Platform)+" ("+mode+")")
+		if host, err := os.Hostname(); err == nil && host != "" {
+			d.field("Queue", "rotate between submitting hosts (this host: "+displayArg(host)+"), oldest eligible request per host")
+		}
 		if a := c.Policy.Autoscaling; a.Enabled {
 			reason := overflowReason(a, project, req, outputs)
 			if mode == "pinned" {
@@ -141,6 +144,9 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 			}
 			if reason == "" {
 				reason = fmt.Sprintf("%s (%s), %d queued for %s or wait %s, %d starts/day", a.Provider, a.Platform, a.MinQueued, a.Pressure, a.MaxWait, a.Daily)
+				if a.MinQueued > 1 {
+					reason += " (includes shared queue pressure)"
+				}
 				if cmd.Flags().Changed("predictive") {
 					a.Predictive, _ = cmd.Flags().GetBool("predictive")
 				}

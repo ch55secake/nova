@@ -109,16 +109,46 @@ Workers on the same account lock `~/.nova/slots` for one admission decision
 at a time. A worker that cannot run creates a numbered, locked `wait-*`
 ticket before sending `busy`. It releases the directory lock before any
 client I/O or sleep. New arrivals check the same queue as returning waiters.
-The ticket contains the worktree lock directory and the requested job limit.
-The worker rechecks automatic capacity on each turn and yields to the oldest
-waiter that can take both a slot and a replica. A job blocked by a lower
-limit or a locked workspace keeps its place while other eligible work runs.
+Tickets carry the worktree lock directory, requested job limit and a hash
+of the submitting hostname, independent of the session or checkout. The
+worker rechecks automatic capacity on each turn. Among jobs able to take
+both a slot and a replica, the least recently served host goes first, with
+ticket order breaking ties. The `turns` file tracks recent admissions for
+the current queue. An unreadable record falls back to ticket order. The
+front waiter from each host uses the short retry interval.
 
 The worker removes its ticket on admission, cancellation or a lost builder
 race. If it crashes, the next worker can lock and discard the abandoned
 ticket, even if it was only partly written. Slot and replica file locks
-remain authoritative across upgrades. Older workers count against capacity
-but don't participate in ticket ordering.
+remain authoritative across upgrades. When an unlabelled ticket is present
+the queue uses arrival order, so an older worker cannot wait for a newer
+worker that's waiting for it.
+
+### Pressure across clients
+
+After a busy offer and a busy or unavailable fallback, eligible clients
+without a warm lease poll one permanent worker over the reservation stream.
+With two busy candidates the first builder name in lexical order owns the
+poll, independent of preference. The worker timestamps the first poll on
+the locked ticket. A digest groups matching builder pairs, providers,
+platforms, pressure thresholds and observation modes. With `min_queued = 2`
+the age of the second-oldest live registration measures sustained demand.
+The builder uses its own clock, so clients don't need synchronized clocks.
+
+If demand is split across machines, only the origin of the oldest eligible
+non-short ticket gets the shared signal. The client rechecks under its
+local provider lock before starting a VM. The poll carries no source
+inventory. A failed overflow withdraws demand while keeping the build
+queued. A permanent reservation ends the polls before sync.
+
+In a Linux/amd64 comparison, two clients with separate homes and histories
+preferred opposite ends of a pair of blocked single-slot builders. A local
+SSH stand-in supplied distinct origin IDs. Both clients used `min_queued = 2`,
+`pressure_duration = "15s"` and `max_wait = "45s"`. The first completion
+released the permanent slots. On `c3dee32` both clients requested a mock VM
+after 45.02 s. With shared pressure one requested a VM after 15.01 s and
+the other ran on a permanent builder. This measures time from confirmed
+contention to a start request, excluding real provider startup.
 
 ### Measuring queue fairness
 
@@ -129,6 +159,17 @@ slot release. Run it with:
 
 ```sh
 go test ./internal/worker -run '^$' -bench '^BenchmarkAdmissionOrder$' -benchtime=1x -count=3
+```
+
+`BenchmarkHostTurns` submits 16 requests followed by four more, measuring
+the wait from release to the first of the last four. With all requests
+sharing an origin, that request ran 17th. With a second origin it ran
+second. Median waits across five bursts on a Linux/amd64 Boat worker were
+90.5 ms and 10.4 ms respectively. This measures scheduling and lock handoff
+with no workload time. The single-origin ordering benchmark had no overtakes.
+
+```sh
+go test ./internal/worker -run '^$' -bench '^BenchmarkHostTurns$' -benchtime=5x
 ```
 
 For end-to-end timings, use the [burst fixture from #82](https://github.com/ch55secake/nova/blob/dd610ae565318c2a83df6ac5da7856ea1df443e8/internal/remote/burst_test.go)

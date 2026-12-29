@@ -142,6 +142,7 @@ func (p Pressure) Finish(outcome string, provision time.Duration) error {
 type ScaleStats struct {
 	Provider                                        string
 	Waits, Pressure, MaxWait, Predicted             int
+	Shared                                          int
 	Starts, Wins, Reused, Errors, Limited, Deferred int
 	Provision, CloudQueue, PermanentQueue           time.Duration
 	Forecasts, Early, EarlyWins                     int
@@ -153,7 +154,7 @@ func (s *Store) ScaleStats(f Filter) ([]ScaleStats, error) {
 	if !f.Since.IsZero() {
 		since = f.Since.UnixNano()
 	}
-	rows, err := s.db.Query(`SELECT provider,count(*),sum(reason='pressure'),sum(reason='max wait'),
+	rows, err := s.db.Query(`SELECT provider,count(*),sum(reason IN ('pressure','shared pressure')),sum(reason='shared pressure'),sum(reason='max wait'),
 		sum(outcome='would start'),count(start_ns),sum(outcome='won'),sum(outcome='won' AND start_ns IS NULL),
 		sum(outcome='failed'),sum(outcome='limited'),sum(reason='short job'),
 		coalesce(cast(avg(nullif(provision_ns,0)) AS INTEGER),0),
@@ -177,7 +178,7 @@ func (s *Store) ScaleStats(f Filter) ([]ScaleStats, error) {
 	var stats []ScaleStats
 	for rows.Next() {
 		var v ScaleStats
-		if err := rows.Scan(&v.Provider, &v.Waits, &v.Pressure, &v.MaxWait, &v.Predicted, &v.Starts,
+		if err := rows.Scan(&v.Provider, &v.Waits, &v.Pressure, &v.Shared, &v.MaxWait, &v.Predicted, &v.Starts,
 			&v.Wins, &v.Reused, &v.Errors, &v.Limited, &v.Deferred, &v.Provision, &v.CloudQueue,
 			&v.PermanentQueue, &v.Forecasts, &v.Early, &v.EarlyWins, &v.Expected, &v.Actual); err != nil {
 			return nil, err

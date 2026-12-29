@@ -86,6 +86,8 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	selected := make(chan Prepare, 1)
+	queries := make(chan PressureQuery)
+	admitted := make(chan struct{})
 	synced := make(chan struct{})
 	fetch := make(chan []byte, 1)
 	go func() {
@@ -93,11 +95,22 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 		if next != nil {
 			defer close(next)
 		}
-		var inventory Prepare
-		if err := dec.Decode(&inventory); err != nil {
-			return
+		for {
+			var inventory Prepare
+			if err := dec.Decode(&inventory); err != nil {
+				return
+			}
+			if inventory.Pressure == nil {
+				selected <- inventory
+				break
+			}
+			select {
+			case queries <- *inventory.Pressure:
+			case <-admitted: // a final poll crossed the reservation
+			case <-ctx.Done():
+				return
+			}
 		}
-		selected <- inventory
 		var start Start
 		if err := dec.Decode(&start); err != nil || !start.Synced {
 			return
@@ -130,14 +143,17 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dec *json.Decoder, 
 	}
 	queued := time.Now()
 	dir := filepath.Dir(filepath.Join(home, req.Source.Path()))
-	request := queueRequest{Worktree: dir, MaxJobs: req.MaxJobs}
+	request := queueRequest{Worktree: dir, MaxJobs: req.MaxJobs, Origin: req.Origin}
 	if req.MaxJobs == 0 && !req.Fallback && req.Light.Generation != "" && req.Light.Tools != "" {
 		request.Light = req.Light.Tools == toolIdentity(req) && req.Light.Generation == generation(dir, false)
 	}
 	r, err := reserveRequest(ctx, filepath.Join(home, ".nova", "slots"), request, func(info QueueInfo) error {
 		offer.Queue = info
 		return sendOffer(Busy, dir)
-	})
+	}, pressureStream{queries: queries, reply: func(sustained time.Duration) error {
+		return enc.Encode(SlotOffer{Status: Pressure, Sustained: sustained})
+	}})
+	close(admitted)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil

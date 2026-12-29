@@ -47,12 +47,13 @@ type SharedResult struct {
 
 // Admission records the first queue snapshot and last offer from one builder.
 type Admission struct {
-	Builder string `json:"builder"`
-	Status  string `json:"status"`
-	Limit   int    `json:"limit,omitempty"`
-	Used    int    `json:"used,omitempty"`
-	Ahead   int    `json:"ahead,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	Builder    string `json:"builder"`
+	Status     string `json:"status"`
+	Limit      int    `json:"limit,omitempty"`
+	Used       int    `json:"used,omitempty"`
+	Ahead      int    `json:"ahead,omitempty"`
+	OtherHosts int    `json:"other_hosts,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 type Run struct {

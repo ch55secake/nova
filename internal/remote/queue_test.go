@@ -31,6 +31,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 	other := SSH{Host: "other", Stderr: io.Discard}
 	t.Run("shared results", func(t *testing.T) { testSharedResults(t, client, other, d) })
 	t.Run("workspace affinity", func(t *testing.T) { testAffinity(t, client, other, d) })
+	t.Run("split pressure", func(t *testing.T) { testSplitPressure(t, client, other, d) })
 	t.Run("withdraw and recover", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
@@ -59,7 +60,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			t.Fatalf("expected one abandoned ticket: %v, %v", paths, err)
 		}
 		host := client
-		host.Overflow = func(context.Context, io.Writer, func(Fallback) error) error {
+		host.Overflow = func(context.Context, io.Writer, Demand, func(Fallback) error) error {
 			_ = hold.finish(context.Canceled)
 			return nil
 		}
@@ -105,7 +106,7 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 				t.Fatal("expected busy", err)
 			}
 			ended := make(chan struct{})
-			overflow := func(ctx context.Context, _ io.Writer, take func(Fallback) error) error {
+			overflow := func(ctx context.Context, _ io.Writer, _ Demand, take func(Fallback) error) error {
 				defer close(ended)
 				if mode == "cloud" {
 					return take(Fallback{Name: "ephemeral:vm", Client: SSH{Host: "vm", Stderr: io.Discard}})
@@ -226,6 +227,100 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 				t.Fatalf("expected exactly one execution on %s, got %q: %v", tc.want, data, err)
 			}
 		})
+	}
+}
+
+// Two independent callers prefer opposite ends of a saturated pair. The
+// first can spill to the VM, the second must keep its permanent ticket.
+func testSplitPressure(t *testing.T, a, b SSH, d Deployment) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"true"},
+		Source: workspace.Manifest{ID: strings.Repeat("f", 64), Dir: "."}}
+	hold := func(host SSH) *session {
+		t.Helper()
+		s, err := host.start(ctx, d, req)
+		if err != nil || s.offer != worker.Reserved {
+			t.Fatalf("hold %s: %v", host.Host, err)
+		}
+		return s
+	}
+	one, two := hold(a), hold(b)
+	defer func() { _ = two.finish(context.Canceled) }()
+	enrolled := make(chan struct{})
+	second := make(chan struct{})
+	run := func(origin string, primary, alternate SSH, name, fallback string) <-chan error {
+		t.Helper()
+		job := req
+		job.Origin = origin
+		job.Argv = []string{"sh", "-c", `printf '%s' "$HOME"; exit 23`}
+		primary.admission = &build.Admission{Builder: name}
+		s, err := primary.start(ctx, d, job)
+		if err != nil || s.offer != worker.Busy {
+			t.Fatalf("queue %s: %v", name, err)
+		}
+		if origin == "second" && primary.admission.OtherHosts != 1 {
+			t.Fatalf("cross-host contention missing: %+v", primary.admission)
+		}
+		overflow := func(ctx context.Context, _ io.Writer, demand Demand, take func(Fallback) error) error {
+			if demand == nil || demand(ctx, "fleet", 2, false) != 0 {
+				t.Error("unexpected initial shared trigger")
+				return nil
+			}
+			if origin == "second" {
+				close(second)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			close(enrolled)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-second:
+			}
+			if demand(ctx, "fleet", 2, false) <= 0 {
+				t.Error("split demand missing")
+				return nil
+			}
+			return take(Fallback{Name: "ephemeral:test", Client: SSH{Host: "vm", Stderr: io.Discard}})
+		}
+		done := make(chan error, 1)
+		root := t.TempDir()
+		go func() {
+			winner, cloud, release, err := s.reserve(ctx, &Fallback{Name: fallback, Client: alternate}, overflow, func(ctx context.Context, f Fallback) (*session, error) {
+				return f.Client.start(ctx, d, job)
+			})
+			defer release()
+			if err != nil {
+				done <- winner.finish(err)
+				return
+			}
+			want := os.Getenv("HOME")
+			if origin == "first" {
+				want += "-vm"
+			}
+			var out bytes.Buffer
+			code, err := winner.run(ctx, &build.Run{Started: time.Now(), Root: root}, Streams{&out, io.Discard})
+			if err != nil || code != 23 || out.String() != want || (cloud != "") != (origin == "first") {
+				err = fmt.Errorf("%s: host=%s, cloud=%s, code=%d, err=%v", origin, out.String(), cloud, code, err)
+			}
+			done <- err
+		}()
+		return done
+	}
+	first := run("first", b, a, "b", "a")
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-enrolled:
+	}
+	next := run("second", a, b, "a", "b")
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	_ = one.finish(context.Canceled)
+	if err := <-next; err != nil {
+		t.Fatal(err)
 	}
 }
 
