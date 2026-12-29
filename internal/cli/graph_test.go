@@ -178,8 +178,7 @@ argv=["true"]
 }
 
 func TestGraphLinkedSnapshot(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
+	root, _ := testHome(t)
 	t.Chdir(root)
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base"}, {"worktree", "add", "-q", "--detach", "linked"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {

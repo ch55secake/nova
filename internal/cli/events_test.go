@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
-	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/remote"
 )
 
@@ -131,11 +130,7 @@ func TestJSONBuild(t *testing.T) {
 	if a := events[len(events)-2]; a["type"] != "artifact" || a["path"] != "bin/cli" || a["size_bytes"] != 2048.0 {
 		t.Fatalf("artifact: %v", a)
 	}
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	saved, err := store.Get(r.ID)
 	last := events[len(events)-1]
 	times := last["timings_ns"].(map[string]any)
@@ -193,8 +188,7 @@ func TestJSONFailures(t *testing.T) {
 }
 
 func TestJSONFlags(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home, _ := testHome(t)
 	t.Chdir(t.TempDir())
 	config := filepath.Join(home, "config.toml")
 	if _, err := run(config, "builders", "add", "mac-builder"); err != nil {

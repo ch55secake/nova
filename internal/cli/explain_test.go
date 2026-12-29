@@ -14,16 +14,9 @@ import (
 )
 
 func TestExplainOffline(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
+	home, cfg := testHome(t)
 	t.Setenv("CARGO_CRATE_NAME", "")
 	t.Setenv("CARGO_PKG_NAME", "")
-	cfg, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg = filepath.Join(cfg, "nova")
 	repo := filepath.Join(home, "app")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -131,11 +124,7 @@ paths=["bin/app"]`)
 			t.Fatalf("explain had side effects: %s: %v", p, err)
 		}
 	}
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	if err := store.Save(&build.Run{Builder: "first", Platform: "darwin/arm64", Status: "succeeded", Started: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

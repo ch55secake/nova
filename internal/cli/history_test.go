@@ -8,17 +8,11 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
-	"github.com/ch55secake/nova/internal/history"
 )
 
 func TestProfileHistory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	home, _ := testHome(t)
+	store := openStore(t)
 	for i, spans := range [][]build.Span{
 		{{ID: 1, Stage: "link", Duration: time.Millisecond, Estimate: time.Second, After: []int{}}},
 		nil,
@@ -38,8 +32,7 @@ func TestProfileHistory(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home, _ := testHome(t)
 	config := filepath.Join(home, "config.toml")
 	dir := filepath.Join(home, "app", "subdir")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

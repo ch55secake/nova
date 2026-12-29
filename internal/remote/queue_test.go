@@ -16,6 +16,36 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
+func startSession(t *testing.T, ctx context.Context, host SSH, d Deployment, req worker.Request, want worker.Offer) *session {
+	t.Helper()
+	s, err := host.start(ctx, d, req)
+	if err != nil || s.offer != want {
+		t.Fatalf("expected %s from %s: %v, %v", want, host.Host, s, err)
+	}
+	return s
+}
+
+func releaseSession(s *session) func() {
+	return func() {
+		if s != nil {
+			_ = s.finish(context.Canceled)
+			s = nil
+		}
+	}
+}
+
+func testGoFixture(t *testing.T, path, pkg string) {
+	t.Helper()
+	var src strings.Builder
+	src.WriteString("package " + pkg + "\n")
+	for i := range 1500 {
+		fmt.Fprintf(&src, "func F%d(x int) int { return x+%d }\n", i, i)
+	}
+	if err := os.WriteFile(path, []byte(src.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func testQueue(t *testing.T, client SSH, d Deployment) {
 	home := os.Getenv("HOME")
 	second := home + "-other"
@@ -38,17 +68,9 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 		defer cancel()
 		req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"true"},
 			Source: workspace.Manifest{ID: strings.Repeat("c", 64), Dir: "."}}
-		start := func(want worker.Offer) *session {
-			t.Helper()
-			s, err := client.start(ctx, d, req)
-			if err != nil || s.offer != want {
-				t.Fatalf("expected %s: %v, %v", want, s, err)
-			}
-			return s
-		}
-		hold := start(worker.Reserved)
-		dead := start(worker.Busy)
-		withdrawn := start(worker.Busy)
+		hold := startSession(t, ctx, client, d, req, worker.Reserved)
+		dead := startSession(t, ctx, client, d, req, worker.Busy)
+		withdrawn := startSession(t, ctx, client, d, req, worker.Busy)
 		_ = withdrawn.finish(context.Canceled)
 		if err := dead.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
@@ -87,25 +109,16 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 			log := filepath.Join(t.TempDir(), "ran")
 			req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Source: workspace.Manifest{ID: strings.Repeat("a", 64), Dir: "."},
 				Argv: []string{"sh", "-c", `echo "$HOME" >> "$1"; exit 23`, "_", log}}
-			hold, err := client.start(ctx, d, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			unblock := func() { _ = hold.finish(context.Canceled) }
+			hold := startSession(t, ctx, client, d, req, worker.Reserved)
+			unblock := releaseSession(hold)
 			if mode == "cloud" || mode == "fallback idle" {
 				defer unblock()
 			}
 			if mode != "fallback idle" {
-				busy, err := other.start(ctx, d, req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = busy.finish(context.Canceled) }()
+				otherHold := startSession(t, ctx, other, d, req, worker.Reserved)
+				defer releaseSession(otherHold)()
 			}
-			primary, err := client.start(ctx, d, req)
-			if err != nil || primary.offer != worker.Busy {
-				t.Fatal("expected busy", err)
-			}
+			primary := startSession(t, ctx, client, d, req, worker.Busy)
 			ended := make(chan struct{})
 			overflow := func(ctx context.Context, _ io.Writer, _ Demand, take func(Fallback) error) error {
 				defer close(ended)
@@ -182,30 +195,14 @@ func testQueue(t *testing.T, client SSH, d Deployment) {
 				Source: workspace.Manifest{ID: strings.Repeat("e", 64), Dir: "."},
 				Argv:   []string{"sh", "-c", `echo "$HOME" >> "$1"; exit 43`, "_", log},
 			}
-			hold := func(host SSH) func() {
-				t.Helper()
-				s, err := host.start(ctx, d, req)
-				if err != nil || s.offer != worker.Reserved {
-					t.Fatalf("hold %s: %v", host.Host, err)
-				}
-				release := func() {
-					if s != nil {
-						_ = s.finish(context.Canceled)
-						s = nil
-					}
-				}
-				t.Cleanup(release)
-				return release
-			}
-			releasePrimary := hold(client)
+			releasePrimary := releaseSession(startSession(t, ctx, client, d, req, worker.Reserved))
+			t.Cleanup(releasePrimary)
 			var releaseOther func()
 			if tc.busy {
-				releaseOther = hold(other)
+				releaseOther = releaseSession(startSession(t, ctx, other, d, req, worker.Reserved))
+				t.Cleanup(releaseOther)
 			}
-			p, err := client.start(ctx, d, req)
-			if err != nil || p.offer != worker.Busy {
-				t.Fatalf("expected primary to be busy: %v", err)
-			}
+			p := startSession(t, ctx, client, d, req, worker.Busy)
 			altCtx, stop := context.WithCancel(ctx)
 			defer stop()
 			winner, err := p.compete(altCtx, stop, func() (*session, error) {
@@ -243,16 +240,9 @@ func testSplitPressure(t *testing.T, a, b SSH, d Deployment) {
 	defer cancel()
 	req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"true"},
 		Source: workspace.Manifest{ID: strings.Repeat("f", 64), Dir: "."}}
-	hold := func(host SSH) *session {
-		t.Helper()
-		s, err := host.start(ctx, d, req)
-		if err != nil || s.offer != worker.Reserved {
-			t.Fatalf("hold %s: %v", host.Host, err)
-		}
-		return s
-	}
-	one, two := hold(a), hold(b)
-	defer func() { _ = two.finish(context.Canceled) }()
+	one := startSession(t, ctx, a, d, req, worker.Reserved)
+	two := startSession(t, ctx, b, d, req, worker.Reserved)
+	defer releaseSession(two)()
 	enrolled := make(chan struct{})
 	second := make(chan struct{})
 	run := func(origin string, primary, alternate SSH, name, fallback string) <-chan error {
@@ -261,10 +251,7 @@ func testSplitPressure(t *testing.T, a, b SSH, d Deployment) {
 		job.Origin = origin
 		job.Argv = []string{"sh", "-c", `printf '%s' "$HOME"; exit 23`}
 		primary.admission = &build.Admission{Builder: name}
-		s, err := primary.start(ctx, d, job)
-		if err != nil || s.offer != worker.Busy {
-			t.Fatalf("queue %s: %v", name, err)
-		}
+		s := startSession(t, ctx, primary, d, job, worker.Busy)
 		if origin == "second" && primary.admission.OtherHosts != 1 {
 			t.Fatalf("cross-host contention missing: %+v", primary.admission)
 		}
@@ -334,22 +321,14 @@ func testSplitPressure(t *testing.T, a, b SSH, d Deployment) {
 // waiting. Both hosts really compile a missing dependency, in isolated roots.
 func testAffinity(t *testing.T, client, other SSH, d Deployment) {
 	dir := t.TempDir()
-	dep := filepath.Join(dir, "dep.go")
-	var src strings.Builder
-	src.WriteString("package dep\n")
-	for i := range 1500 {
-		fmt.Fprintf(&src, "func F%d(x int) int {return x + %d}\n", i, i)
-	}
-	if err := os.WriteFile(dep, []byte(src.String()), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testGoFixture(t, filepath.Join(dir, "dep.go"), "dep")
 	for i, mode := range []string{"first available", "warm", "timeout", "evicted"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			req := worker.Request{Protocol: worker.Protocol, MaxJobs: 1, TrackWorkspace: true, Tools: []string{"go"},
-				Source: workspace.Manifest{ID: strings.Repeat(string("1234"[i]), 64), Dir: "."},
-				Argv:   []string{"sh", "-ec", `if ! test -f dep.o; then go tool compile -o dep.o "$1"; echo compiled; fi; echo done`, "_", dep}}
+				Source: workspace.Manifest{ID: strings.Repeat(string("1234"[i]), 64), Dir: ".", Files: []string{"dep.go"}},
+				Argv:   []string{"sh", "-ec", `if ! test -f dep.o; then go tool compile -o dep.o dep.go; echo compiled; fi; echo done`}}
 			var stdout, stderr bytes.Buffer
 			streams := Streams{&stdout, &stderr}
 			warm := &build.Run{Started: time.Now(), Root: dir}
@@ -357,16 +336,8 @@ func testAffinity(t *testing.T, client, other SSH, d Deployment) {
 				t.Fatalf("seed: %d %v %s", code, err, stderr.String())
 			}
 			stdout.Reset()
-			hold, err := client.start(ctx, d, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			release := func() {
-				if hold != nil {
-					_ = hold.finish(context.Canceled)
-					hold = nil
-				}
-			}
+			hold := startSession(t, ctx, client, d, req, worker.Reserved)
+			release := releaseSession(hold)
 			defer release()
 			start := time.Now()
 			p, err := client.start(ctx, d, req)

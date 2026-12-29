@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/config"
-	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -30,11 +29,7 @@ func TestAdaptiveCheck(t *testing.T) {
 		}
 		return ch
 	}
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	for i := range 6 {
 		ch := pick()
 		if ch.serial != (i%2 == 0) {
@@ -70,9 +65,8 @@ func TestAdaptiveCheck(t *testing.T) {
 
 func benchmarkBuilder(b *testing.B) string {
 	b.Helper()
-	dir := b.TempDir()
+	dir, _ := testHome(b)
 	b.Chdir(b.TempDir())
-	b.Setenv("HOME", dir)
 	b.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	write := func(path, data string) {
 		if err := os.WriteFile(path, []byte(data), 0700); err != nil {

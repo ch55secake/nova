@@ -44,11 +44,7 @@ func TestReadSessionsDuringBuild(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".nova")); !os.IsNotExist(err) {
 		t.Fatal("monitor created history")
 	}
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	a := build.Run{Session: "opencode:a", Started: time.Now(), Status: build.Running, Project: "app", Root: "/src/app", Builder: "one"}
 	b := a
 	b.Session = "opencode:b"
@@ -93,12 +89,7 @@ func TestReadSessionsDuringBuild(t *testing.T) {
 }
 
 func TestLegacySessionHistory(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openTempStore(t)
 	r := build.Run{Started: time.Now(), Status: "succeeded"}
 	if err := s.Save(&r); err != nil {
 		t.Fatal(err)

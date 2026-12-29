@@ -12,9 +12,7 @@ import (
 )
 
 func TestRoutingAcrossWorktrees(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
+	home, _ := testHome(t)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(home, "main checkout")
 	older := filepath.Join(home, "older")

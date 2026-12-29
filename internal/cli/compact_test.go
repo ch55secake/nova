@@ -13,8 +13,7 @@ import (
 )
 
 func TestCompactFailureAndReplay(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home, _ := testHome(t)
 	var out, diagnostics bytes.Buffer
 	cmd := New("test")
 	cmd.SetContext(t.Context())
@@ -61,8 +60,9 @@ func TestCompactFailureAndReplay(t *testing.T) {
 }
 
 func TestCompactConflictsWithJSON(t *testing.T) {
+	home, _ := testHome(t)
 	for _, args := range [][]string{{"--compact", "--json", "make"}, {"run", "--json", "--compact", "--", "make"}} {
-		out, err := run(filepath.Join(t.TempDir(), "config.toml"), args...)
+		out, err := run(filepath.Join(home, "config.toml"), args...)
 		if err == nil || !strings.Contains(err.Error(), "--compact") {
 			t.Fatalf("expected conflicting flags, got %v", err)
 		}

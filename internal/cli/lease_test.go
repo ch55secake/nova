@@ -16,14 +16,7 @@ import (
 
 func TestBuiltinBoatLogin(t *testing.T) {
 	keyring.MockInit()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
-	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(base, "nova")
+	_, dir := testHome(t)
 	path := filepath.Join(dir, "config.toml")
 	if out, err := run(path, "provider", "status", "boat"); err != nil || !strings.Contains(out, "no active lease") {
 		t.Fatal(out, err)
@@ -82,14 +75,7 @@ destroy = ["/bin/false"]
 
 func TestNativeBoatPolicy(t *testing.T) {
 	keyring.MockInit()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
-	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(base, "nova")
+	_, dir := testHome(t)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +173,7 @@ func TestLeaseLifecycle(t *testing.T) {
 }
 
 func TestProviderOnlyFromUserPolicy(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	dir, _ := testHome(t)
 	path := filepath.Join(dir, "config.toml")
 	if _, err := run(path, "run", "--provision", "vm", "--", "true"); err == nil || !strings.Contains(err.Error(), "unknown provider") {
 		t.Fatalf("missing provider: %v", err)

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"sync"
@@ -29,17 +28,6 @@ type shardResult struct {
 	err error
 }
 
-type sharedStream struct {
-	mu *sync.Mutex
-	w  io.Writer
-}
-
-func (s sharedStream) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
-}
-
 // Resolve only the selected builder and its direct fallback. Explicit pins
 // already clear Fallback. Check the workload's executable before admitting work.
 func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirements workspace.Requirements) ([]shardHost, error) {
@@ -54,7 +42,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 	candidates := make([]shardHost, len(names))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	diag := sharedStream{&mu, cmd.ErrOrStderr()}
+	diag := remote.LockedWriter(&mu, cmd.ErrOrStderr())
 	for i, n := range names {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
@@ -200,8 +188,8 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 	results := runBatch(cmd, p, c.Policy, g, candidates, func(i int, h shardHost) shardResult {
 		child := &cobra.Command{}
 		child.SetContext(cmd.Context())
-		child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
-		child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
+		child.SetOut(remote.LockedWriter(&mu, cmd.OutOrStdout()))
+		child.SetErr(remote.LockedWriter(&mu, cmd.ErrOrStderr()))
 		var result shardResult
 		opts := runOptions{batch: &batch, snapshot: p, result: &result.run, noArtifacts: true}
 		result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
