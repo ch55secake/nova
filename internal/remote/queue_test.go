@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,12 +27,7 @@ func startSession(t *testing.T, ctx context.Context, host SSH, d Deployment, req
 }
 
 func releaseSession(s *session) func() {
-	return func() {
-		if s != nil {
-			_ = s.finish(context.Canceled)
-			s = nil
-		}
-	}
+	return sync.OnceFunc(func() { _ = s.finish(context.Canceled) })
 }
 
 func testGoFixture(t *testing.T, path, pkg string) {

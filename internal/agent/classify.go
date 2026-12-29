@@ -19,11 +19,6 @@ type Decision struct {
 	Artifact string
 }
 
-func Classify(argv []string) Decision {
-	d, _ := classify(argv)
-	return d
-}
-
 // Only include recognized tool names and fixed reasons in the explanation.
 // Never echo arbitrary command arguments, assignments or script contents.
 type matchResult struct {

@@ -40,13 +40,13 @@ func TestBuildCommands(t *testing.T) {
 		}},
 	} {
 		for _, command := range group.commands {
-			if got := Classify(strings.Fields(command)); got != group.want {
+			if got, _ := classify(strings.Fields(command)); got != group.want {
 				t.Errorf("%s: got %+v, want %+v", command, got, group.want)
 			}
 		}
 	}
 	t.Setenv("CARGO_CRATE_NAME", "demo")
-	if Classify([]string{"rustc", "--crate-name", "demo", "src/lib.rs"}).Remote {
+	if got, _ := classify([]string{"rustc", "--crate-name", "demo", "src/lib.rs"}); got.Remote {
 		t.Fatal("intercepted Cargo compiler child")
 	}
 }
