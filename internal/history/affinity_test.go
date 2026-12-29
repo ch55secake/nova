@@ -9,12 +9,7 @@ import (
 )
 
 func TestRepositoryEvidence(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	now := time.Now()
 	r := build.Run{Root: "current", RepositoryID: "common", Workspace: strings.Repeat("a", 64), Head: "new", Dir: ".", Argv: []string{"make", "check"}}
 	p := Candidate{Name: "primary", Platform: "linux/amd64", Hint: build.WorkspaceHint{Tools: "compiler", Generation: "warm"}}
@@ -75,12 +70,7 @@ func TestRepositoryEvidence(t *testing.T) {
 }
 
 func TestAffinityForecast(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	now := time.Now()
 	r := build.Run{Root: "checkout", Workspace: strings.Repeat("a", 64), Dir: ".", Argv: []string{"make", "check"}, Head: "rev", Started: now.Add(-time.Hour), Status: "succeeded"}
 	p := Candidate{Name: "primary", Platform: "darwin/arm64", Hint: build.WorkspaceHint{Tools: "compiler", Generation: "warm"}}

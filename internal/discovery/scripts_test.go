@@ -34,6 +34,12 @@ raise RuntimeError("unrelated module")
 	if err == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "AssertionError") {
 		t.Fatalf("lost failure: %v %s", err, out)
 	}
+	for _, dynamic := range []string{"import builtins\ncalc = builtins.__import__('calc')", "from builtins import __import__ as load\ncalc = load('calc')"} {
+		write(t, "tests/test_extra.py", dynamic)
+		if got, _, _ := inventoryFor(t, suite, "calc.py"); got != nil {
+			t.Fatalf("omitted dynamic dependency %q: %q", dynamic, got)
+		}
+	}
 	write(t, "tests/test_extra.py", "from . import api\n")
 	got, _, _ = inventoryFor(t, "pytest -q tests -x", "calc.py")
 	if !slices.Equal(got, strings.Fields("pytest -q tests/test_api.py tests/test_extra.py -x")) {
@@ -56,7 +62,7 @@ func TestAffectedTypeScript(t *testing.T) {
 	if a == nil || !slices.Equal(a.Probe, strings.Fields("nix develop -c jest --ci --listTests --json --findRelatedTests src/Button.tsx")) {
 		t.Fatalf("unexpected probe: %v", a)
 	}
-	got := a.Select([]byte(`["/repo/src/Z.test.tsx","/repo/tests/A.spec.ts"]`), "/repo")
+	got := a.Select([]byte(`["/repo/tests/A.spec.ts","/repo/src/Z.test.tsx"]`), "/repo")
 	if !slices.Equal(got, strings.Fields("nix develop -c jest --ci --runTestsByPath src/Z.test.tsx tests/A.spec.ts")) {
 		t.Fatalf("selection: %q", got)
 	}

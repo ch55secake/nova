@@ -3,7 +3,6 @@ package history
 import (
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -108,42 +107,18 @@ func observations(db *sql.DB, f Filter, live bool) ([]Observation, error) {
 		source += " LEFT JOIN build_sessions ON builds.id=build_sessions.build_id"
 		metadata = "coalesce(session,'legacy'), cache_hit"
 	}
+	predicate, args, err := f.where()
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT id, started_ns, pid, project, root, builder, status,
-		queue_ns, execution_ns, total_ns, '', ` + metadata + ` FROM ` + source + ` WHERE 1=1`
-	var args []any
-	if !f.Since.IsZero() {
-		query += " AND started_ns>=?"
-		args = append(args, f.Since.UnixNano())
-	}
-	if f.Project != "" {
-		query += " AND project=?"
-		args = append(args, f.Project)
-	}
-	if f.Builder != "" {
-		query += " AND builder=?"
-		args = append(args, f.Builder)
-	}
-	if len(f.Argv) != 0 {
-		argv, err := json.Marshal(f.Argv)
-		if err != nil {
-			return nil, err
-		}
-		query += " AND argv=?"
-		args = append(args, string(argv))
-	}
+		queue_ns, execution_ns, total_ns, '', ` + metadata + ` FROM ` + source + predicate
 	if live {
 		query += " AND pid IS NOT NULL"
 	} else if tables == 3 && f.Builder == "" && len(f.Argv) == 0 {
 		query += ` UNION ALL SELECT 0, started_ns, NULL, project, root, '', status,
-			0, 0, 0, tool, session, NULL FROM local_routes WHERE 1=1`
-		if !f.Since.IsZero() {
-			query += " AND started_ns>=?"
-			args = append(args, f.Since.UnixNano())
-		}
-		if f.Project != "" {
-			query += " AND project=?"
-			args = append(args, f.Project)
-		}
+			0, 0, 0, tool, session, NULL FROM local_routes` + predicate
+		args = append(args, args...)
 	}
 	query += " ORDER BY started_ns DESC, id DESC"
 	if !live {

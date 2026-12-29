@@ -78,10 +78,18 @@ exec "$REAL_RSYNC" "$@"
 	write(snapshot, "a", "old")
 	write(snapshot, "b", "two")
 	run(`test "$(cat a b)" = oldtwo`, "./a\n")
-	run(`test "$(cat a b)" = oldtwo`, "")
+	remote := run(`test "$(cat a b)" = oldtwo`, "")
+	marker := filepath.Join(filepath.Dir(remote), "files.json")
+	old := time.Unix(1500000000, 0)
+	if err := os.Chtimes(marker, old, old); err != nil {
+		t.Fatal(err)
+	}
 	snapshot = ""
 	write(dir, "a", "new")
 	root := run(`test "$(cat a b)" = newtwo`, "./a\n")
+	if info, err := os.Stat(marker); err != nil || !info.ModTime().After(old) {
+		t.Fatalf("content-only sync did not refresh the eviction timestamp: %v", err)
+	}
 	write(root, "b", "bad")
 	run(`test "$(cat a b)" = newtwo`, "./b\n")
 	if err := os.Chmod(filepath.Join(dir, "a"), 0700); err != nil {

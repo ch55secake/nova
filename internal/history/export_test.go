@@ -11,13 +11,8 @@ import (
 )
 
 func TestSaveAndQueue(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
-	s, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openTempStore(t)
 	if err := s.SetExport(GlobalExport, GlobalExport, false); err != nil {
 		t.Fatal(err)
 	}
@@ -31,11 +26,7 @@ func TestSaveAndQueue(t *testing.T) {
 		t.Fatalf("finished run: %t %v", queued, err)
 	}
 	// Reopen before delivery, as after an exit between commit and launch.
-	reader, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = reader.Close() }()
+	reader := openStore(t)
 	n, err := reader.ExportBatch("repo", func(rows []build.Run, c ExportConfig, _ ExportWindow) error {
 		if len(rows) != 1 || rows[0].ID != id || rows[0].Status != "succeeded" ||
 			rows[0].ExportTask != "52194f2328850a79a9bb0e61f0af43e9" || !c.Inherited || c.Alias != "demo" {
@@ -58,13 +49,8 @@ func TestSaveAndQueue(t *testing.T) {
 func TestSaveDespiteQueueFailure(t *testing.T) {
 	for _, action := range []string{"ABORT", "ROLLBACK"} {
 		t.Run(action, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
 			t.Setenv("OPENCODE_SESSION_ID", "ses_example123")
-			s, err := Open()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = s.Close() }()
+			s := openTempStore(t)
 			if err := s.SetExport(GlobalExport, GlobalExport, true); err != nil {
 				t.Fatal(err)
 			}
@@ -88,12 +74,7 @@ func TestSaveDespiteQueueFailure(t *testing.T) {
 }
 
 func TestExportEvidence(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openTempStore(t)
 	if err := s.SetExport("repo", "demo", false); err != nil {
 		t.Fatal(err)
 	}
@@ -137,12 +118,7 @@ func BenchmarkForegroundHistory(b *testing.B) {
 	b.Setenv("OPENCODE_SESSION_ID", "ses_example123")
 	for _, mode := range []string{"off", "on", "full-offline"} {
 		b.Run(mode, func(b *testing.B) {
-			b.Setenv("HOME", b.TempDir())
-			s, err := Open()
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer func() { _ = s.Close() }()
+			s := openTempStore(b)
 			if mode != "off" {
 				if err := s.SetExport("repo", "demo", false); err != nil {
 					b.Fatal(err)
@@ -184,12 +160,7 @@ func BenchmarkForegroundHistory(b *testing.B) {
 }
 
 func TestExportQueue(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	save := func() int64 {
 		t.Helper()
 		r := build.Run{Status: "failed", Started: time.Now(), Execution: time.Second}
@@ -212,7 +183,7 @@ func TestExportQueue(t *testing.T) {
 	offline := errors.New("offline")
 	t.Setenv("OPENCODE_SESSION_ID", "")
 	var start int64
-	_, err = store.ExportBatch("repo", func(rows []build.Run, c ExportConfig, w ExportWindow) error {
+	_, err := store.ExportBatch("repo", func(rows []build.Run, c ExportConfig, w ExportWindow) error {
 		start = w.SinceMS
 		if start <= 0 || w.Failures != 0 {
 			t.Fatalf("initial window: %+v", w)
@@ -295,12 +266,7 @@ func TestExportQueue(t *testing.T) {
 }
 
 func TestUnavailableExportWindow(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	if err := store.SetExport("repo", "demo", false); err != nil {
 		t.Fatal(err)
 	}
@@ -323,12 +289,7 @@ func TestUnavailableExportWindow(t *testing.T) {
 }
 
 func TestGlobalExport(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	set := func(repo, alias string) {
 		t.Helper()
 		if err := store.SetExport(repo, alias, false); err != nil {

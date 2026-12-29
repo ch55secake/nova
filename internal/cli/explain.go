@@ -15,6 +15,7 @@ import (
 	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func explainCommand(resolve resolver, c *config.Config, opts *runOptions) *cobra.Command {
@@ -36,9 +37,11 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	// Run flags represent an explicit invocation, bypassing the agent's
 	// classifier, output defaults and rustc artifact inference.
 	explicit, _ := cmd.Flags().GetBool("run")
-	for _, name := range []string{"builder", "prefer", "provision", "platform", "requires", "compact", "sccache", "cargo-seed", "artifact-cache", "artifact", "no-artifacts"} {
-		explicit = explicit || cmd.Flags().Changed(name)
-	}
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if f.Name != "config" && f.Name != "run" && f.Name != "help" {
+			explicit = true
+		}
+	})
 	input := args
 	if explicit {
 		input = nil

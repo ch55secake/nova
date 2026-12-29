@@ -19,7 +19,6 @@ func TestMain(m *testing.M) {
 	if os.Getenv("NOVA_TEST_AGENT") == "1" {
 		if filepath.Base(os.Args[0]) == "nova" {
 			main()
-			return
 		}
 		args, err := agent.Dispatch(context.Background(), os.Args)
 		if err != nil {

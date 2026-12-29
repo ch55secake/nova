@@ -54,7 +54,8 @@ func TestCrossPlan(t *testing.T) {
 }
 
 func TestCrossRejectsBeforeProvisioning(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
+	home, _ := testHome(t)
+	path := filepath.Join(home, "config.toml")
 	for _, tc := range []struct {
 		args []string
 		want string

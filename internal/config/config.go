@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ch55secake/nova/internal/atomicfile"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -281,17 +282,5 @@ func (c Config) Save(path string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".config-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return atomicfile.Write(path, ".config-*", data, nil)
 }

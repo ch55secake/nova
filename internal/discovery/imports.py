@@ -8,19 +8,20 @@ import sys
 
 def imports(source):
     names = set()
+    dynamic = {"__import__", "eval", "exec", "pytest_plugins"}
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             if isinstance(node, ast.ImportFrom) and node.module:
                 names.update(node.module.split("."))
             for item in node.names:
                 names.update(item.name.split("."))
-        elif isinstance(node, ast.Name) and node.id in {
-            "__import__", "eval", "exec", "pytest_plugins"
-        }:
+        elif isinstance(node, ast.Name) and node.id in dynamic:
+            return None
+        elif isinstance(node, ast.Attribute) and node.attr in dynamic:
             return None
         elif isinstance(node, ast.FunctionDef) and node.name == "load_tests":
             return None
-    if names.intersection({"*", "importlib", "runpy", "pkgutil"}):
+    if names.intersection(dynamic | {"*", "importlib", "runpy", "pkgutil"}):
         return None
     return sorted(names)
 
