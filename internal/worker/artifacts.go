@@ -191,7 +191,15 @@ func (c *artifactCache) restore() (bool, error) {
 	if _, err := hex.DecodeString(digest); err != nil || len(digest) != 64 {
 		return false, nil
 	}
-	src, err := os.Open(filepath.Join(c.dir, digest))
+	path := filepath.Join(c.dir, digest)
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	src, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return false, nil
 	}

@@ -901,8 +901,10 @@ follow links to external inputs or fingerprint unsynced state.
 
 Successful outputs are copied into `~/.nova/artifacts-v1` (private to the SSH
 user, shared across replicas). Nova verifies SHA-256 over permissions and bytes
-before restoring a copy. Missing or corrupt blobs trigger a build. There is no
-automatic eviction; remove that directory on the idle builder to reclaim space.
+before restoring a copy. Missing or corrupt blobs trigger a build. If saving
+the cache entry fails, Nova reports the error and still retrieves the output.
+There is no automatic eviction; remove that directory on the idle builder to
+reclaim space.
 
 ## Shared deterministic results
 
