@@ -36,6 +36,13 @@ jobs:
       tag: ${{ steps.package.outputs.tag }}
       artifact: ${{ steps.package.outputs.artifact }}
     steps:
+      - &install-goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+        id: goreleaser
+        background: true
+        with:
+          version: v2.20.6
+          install-only: true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -44,10 +51,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bash .github/scripts/install-conflux.sh
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
-        with:
-          version: v2.20.6
-          install-only: true
+      - wait: goreleaser
       - name: Check for a previously tagged run
         id: source
         env:
@@ -88,6 +92,8 @@ jobs:
             release.json
             dist/
           if-no-files-found: error
+          # The four tarballs are already gzip-compressed.
+          compression-level: 0
 
   package-pr:
     if: github.event_name == 'pull_request'
@@ -95,6 +101,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *install-goreleaser
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -103,10 +110,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bash .github/scripts/install-conflux.sh
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
-        with:
-          version: v2.20.6
-          install-only: true
+      - wait: goreleaser
       - name: Rehearse on the PR merge commit in this checkout only
         run: git switch -C main "$GITHUB_SHA"
       - name: Check for a previously tagged run
@@ -156,10 +160,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: bash .github/scripts/install-conflux.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ needs.package.outputs.artifact }}
+      - parallel:
+          - run: bash .github/scripts/install-conflux.sh
+          - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+            with:
+              name: ${{ needs.package.outputs.artifact }}
       - name: Publish only the verified handoff for this commit
         env:
           GH_TOKEN: ${{ github.token }}
