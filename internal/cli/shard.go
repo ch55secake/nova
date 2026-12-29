@@ -48,7 +48,6 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 			defer cancel()
 			builder := c.Builders[n]
-			builder.Fallback = ""
 			client := remote.SSH{Multiplex: true, Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
 			d, err := client.Deploy(ctx)
 			if err != nil {
@@ -63,16 +62,22 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 		})
 	}
 	wg.Wait()
-	hosts := slices.DeleteFunc(candidates, func(h shardHost) bool { return h.slots == 0 })
+	hosts := availableShardHosts(candidates)
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("no compatible builder for %v", requirements.Tools)
 	}
-	if len(hosts) == 2 {
-		for i, h := range hosts {
-			hosts[i].builder.Fallback = c.Builders[h.name].Fallback
+	return hosts, nil
+}
+
+func availableShardHosts(candidates []shardHost) []shardHost {
+	hosts := slices.DeleteFunc(candidates, func(h shardHost) bool { return h.slots == 0 })
+	// A fallback may point back to the primary, but never to an unprobed third host.
+	for i, h := range hosts {
+		if !slices.ContainsFunc(hosts, func(other shardHost) bool { return other.name == h.builder.Fallback }) {
+			hosts[i].builder.Fallback = ""
 		}
 	}
-	return hosts, nil
+	return hosts
 }
 
 // Start one lane per slot, alternating hosts before filling second slots.
@@ -112,9 +117,14 @@ func scheduleShards(ctx context.Context, hosts []shardHost, count int, execute f
 	}
 	wg.Wait()
 	for i := range results {
-		if results[i].run.Status == "" {
-			results[i].run.Status = "cancelled"
-			results[i].err = context.Canceled
+		r := &results[i]
+		if r.run.Status != "" {
+			continue
+		}
+		if r.err != nil {
+			r.run.Status = "failed"
+		} else {
+			r.run.Status, r.err = "cancelled", context.Canceled
 		}
 	}
 	return results
