@@ -47,7 +47,8 @@ jobs:
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.check }}-
       - if: matrix.check != 'lint'
         run: go mod download
-      - if: matrix.check == 'build'
+      - name: build
+        if: matrix.check == 'build'
         env:
           GOCACHE: ${{ steps.go.outputs.GOCACHE }}
         run: |
@@ -55,9 +56,12 @@ jobs:
           if [[ -d "$GOCACHE" ]]; then
             find "$GOCACHE" -type f -mtime +3 -exec touch -c {} +
           fi
-          make build
-      - if: matrix.check == 'test'
-        run: go test -count=1 -cover ./...
+          make -j2 build
+      # Go starts packages in argument order and deduplicates matches. Start
+      # the stdlib-only discovery tests while the CLI's dependencies compile.
+      - name: test
+        if: matrix.check == 'test'
+        run: go test -count=1 -cover ./internal/discovery ./...
       - if: matrix.check == 'lint'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
         with:
