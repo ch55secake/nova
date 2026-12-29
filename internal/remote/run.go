@@ -117,9 +117,9 @@ func (s SSH) schedule(ctx context.Context, d Deployment, req worker.Request, run
 	if s.Batch != nil {
 		mu = &s.Batch.writes
 	}
-	s.Stderr = lockedWriter{mu, s.Stderr}
-	streams.Stdout = lockedWriter{mu, streams.Stdout}
-	streams.Stderr = lockedWriter{mu, streams.Stderr}
+	s.Stderr = LockedWriter(mu, s.Stderr)
+	streams.Stdout = LockedWriter(mu, streams.Stdout)
+	streams.Stderr = LockedWriter(mu, streams.Stderr)
 	// Give each connection its own record. Collect them only after the
 	// losing sessions and any in-flight provider callback have stopped.
 	var attempts []*build.Admission
@@ -323,6 +323,11 @@ func (s *session) finish(streamErr error) error {
 		return fmt.Errorf("SSH session on %s: %w", s.Host, waitErr)
 	}
 	return nil
+}
+
+// LockedWriter serializes writes to streams that may share a destination.
+func LockedWriter(mu *sync.Mutex, w io.Writer) io.Writer {
+	return lockedWriter{mu, w}
 }
 
 type lockedWriter struct {

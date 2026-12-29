@@ -7,18 +7,12 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
-	"github.com/ch55secake/nova/internal/history"
 )
 
 func TestStats(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home, _ := testHome(t)
 	path := filepath.Join(home, "config.toml")
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	save := func(r build.Run) {
 		t.Helper()
 		if err := store.Save(&r); err != nil {

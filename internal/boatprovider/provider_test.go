@@ -84,7 +84,7 @@ func TestLoginRefreshLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	tokens.Expiry = time.Now()
-	if err := p.Save(tokens); err != nil {
+	if err := p.SaveLogin(ctx, "", tokens); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -112,7 +112,7 @@ func TestFailedRotation(t *testing.T) {
 		requests++
 		w.WriteHeader(503)
 	})
-	if err := p.Save(boat.Tokens{RefreshToken: "once"}); err != nil {
+	if err := p.save(boat.Tokens{RefreshToken: "once"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -130,15 +130,17 @@ func TestFailedRotation(t *testing.T) {
 
 func TestInterruptedCreateCleanup(t *testing.T) {
 	l := lease{dir: filepath.Join(t.TempDir(), "partial"), name: "nova-abcdefghijklmnopqrstuvwxyz"}
-	if err := os.Mkdir(l.dir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	l.client.Tokens = boat.StaticToken("test")
 	var calls []string
 	l.client.Transport.RoundTripper = mockAPI(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		if r.Method == "DELETE" {
 			_, _ = io.WriteString(w, `{"ok":true,"operation":{"id":"op","status":"completed"}}`)
+			return
+		}
+		if r.URL.Path == "/api/v1/sandboxes/own" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"sandbox_not_found"}`)
 			return
 		}
 		if r.URL.Query().Get("label") != "nova-lease="+l.name {
@@ -153,11 +155,83 @@ func TestInterruptedCreateCleanup(t *testing.T) {
 			t.Fatal("unexpected cursor")
 		}
 	})
-	if err := l.run(t.Context(), "destroy"); err != nil {
+	for _, id := range []string{"", "bad/id", "own"} {
+		calls = nil
+		if err := os.Mkdir(l.dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if id != "" {
+			if err := os.WriteFile(filepath.Join(l.dir, "id"), []byte(id), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.run(t.Context(), "destroy"); err != nil {
+			t.Fatal(err)
+		}
+		want := "GET /api/v1/sandboxes,GET /api/v1/sandboxes,DELETE /api/v1/sandboxes/owned"
+		if id == "own" {
+			want = "GET /api/v1/sandboxes/own," + want
+		}
+		if strings.Join(calls, ",") != want {
+			t.Fatal(calls)
+		}
+		if _, err := os.Stat(l.dir); !os.IsNotExist(err) {
+			t.Fatal("partial lease directory retained")
+		}
+	}
+}
+
+func TestVerifyLogin(t *testing.T) {
+	keyring.MockInit()
+	const name = "nova-abcdefghijklmnopqrstuvwxyz"
+	p := Provider{Name: "boat", Home: t.TempDir()}
+	dir := filepath.Dir(p.SSHConfig(name))
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(calls, ",") != "GET /api/v1/sandboxes,GET /api/v1/sandboxes,DELETE /api/v1/sandboxes/owned" {
-		t.Fatal(calls)
+	p.transport.RoundTripper = mockAPI(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/v1/sandboxes" {
+			label := "unrelated"
+			if r.Header.Get("Authorization") == "Bearer owner" {
+				label = name
+			}
+			_, _ = fmt.Fprintf(w, `{"ok":true,"sandboxes":[{"id":"bx_test","labels":{"nova-lease":%q}}]}`, label)
+			return
+		}
+		if r.Method != "GET" || !strings.HasPrefix(r.URL.Path, "/api/v1/sandboxes/bx_") {
+			t.Fatal(r.Method, r.URL.Path)
+		}
+		switch {
+		case r.URL.Path != "/api/v1/sandboxes/bx_test" || r.Header.Get("Authorization") == "Bearer other":
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, `{"code":"sandbox_not_found"}`)
+		case r.Header.Get("Authorization") == "Bearer owner":
+			_, _ = fmt.Fprintf(w, `{"ok":true,"sandbox":{"id":"bx_test","labels":{"nova-lease":%q},"state":"running"}}`, name)
+		default:
+			_, _ = io.WriteString(w, `{"ok":true,"sandbox":{"id":"bx_test","state":"running"}}`)
+		}
+	})
+	for _, id := range []string{"bx_test\n", "", "bad/id", "bx_t", "bx_other"} {
+		if err := os.WriteFile(filepath.Join(dir, "id"), []byte(id), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.save(boat.Tokens{RefreshToken: "original"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, token := range []string{"other", "unrelated", "owner"} {
+			grant := boat.Tokens{AccessToken: token, RefreshToken: "new"}
+			allowed := token == "owner" && id != "bx_other"
+			if err := p.SaveLogin(t.Context(), name, grant); (err == nil) != allowed {
+				t.Errorf("login as %s (id=%q): %v", token, id, err)
+			}
+			want := "original"
+			if allowed {
+				want = "new"
+			}
+			if saved, err := p.load(); err != nil || saved.RefreshToken != want {
+				t.Fatalf("wrong credentials after login as %s (id=%q): %v", token, id, err)
+			}
+		}
 	}
 }
 

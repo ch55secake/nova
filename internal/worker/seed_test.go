@@ -14,28 +14,28 @@ import (
 	"github.com/ch55secake/nova/internal/workspace"
 )
 
+func writeSeed(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCargoSeedCompatibility(t *testing.T) {
 	root := t.TempDir()
 	req := Request{TrackWorkspace: true, Argv: []string{"sh"}, Source: workspace.Manifest{
 		CargoSeed: "repo", Git: true, Head: "first", Dir: ".",
 		Files: []string{"Cargo.lock", "Cargo.toml", "lib/Cargo.toml", "flake.lock", "lib/src.rs"},
 	}}
-	write := func(path, data string) {
-		t.Helper()
-		path = filepath.Join(root, path)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, name := range req.Source.Files {
-		write(name, "a")
+		writeSeed(t, filepath.Join(root, name), "a")
 	}
 	key := cargoSeedKey(t.Context(), root, req)
 	req.Source.Head = "second"
-	write("lib/src.rs", "b")
+	writeSeed(t, filepath.Join(root, "lib/src.rs"), "b")
 	if key == "" || cargoSeedKey(t.Context(), root, req) != key {
 		t.Fatal("a source edit prevented cache reuse")
 	}
@@ -51,11 +51,11 @@ func TestCargoSeedCompatibility(t *testing.T) {
 		}
 	})
 	for _, name := range []string{"Cargo.lock", "lib/Cargo.toml", "flake.lock"} {
-		write(name, "b")
+		writeSeed(t, filepath.Join(root, name), "b")
 		if cargoSeedKey(t.Context(), root, req) == key {
 			t.Errorf("reused a seed after changing %s", name)
 		}
-		write(name, "a")
+		writeSeed(t, filepath.Join(root, name), "a")
 	}
 	req.Source.CargoSeed = "clone"
 	if cargoSeedKey(t.Context(), root, req) == key {
@@ -78,18 +78,9 @@ func TestCargoSeedFromIdleReplica(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	donor := filepath.Join(base, id+"-1", "src")
 	root := filepath.Join(base, strings.Repeat("b", 64), "src")
-	write := func(path, data string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, dir := range []string{donor, root} {
-		write(filepath.Join(dir, "Cargo.toml"), "")
-		write(filepath.Join(dir, "Cargo.lock"), `
+		writeSeed(t, filepath.Join(dir, "Cargo.toml"), "")
+		writeSeed(t, filepath.Join(dir, "Cargo.lock"), `
 [[package]]
 name = "ext"
 source = "registry+example"
@@ -112,7 +103,7 @@ source = "git+example"
 	}
 	debug := filepath.Join(donor, "target/debug")
 	for _, name := range append([]string{lib, fp, session + "dep-graph.bin"}, skip...) {
-		write(filepath.Join(debug, name), "cached")
+		writeSeed(t, filepath.Join(debug, name), "cached")
 	}
 	if err := os.Symlink(filepath.Join(debug, "app"), filepath.Join(debug, session, "link.o")); err != nil {
 		t.Fatal(err)
@@ -175,7 +166,7 @@ source = "git+example"
 		if _, err := os.Lstat(filepath.Join(root, "target")); !os.IsNotExist(err) {
 			t.Fatal("published a seed without copy-on-write support")
 		}
-		return
+		t.Skipf("copy-on-write unavailable: %v", err)
 	}
 	if !seeded || seedCargo(t.Context(), root, key, 0) {
 		t.Fatal("expected to seed a fresh target exactly once")
@@ -187,7 +178,7 @@ source = "git+example"
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(filepath.Join(fresh, "Cargo.lock"), string(data))
+		writeSeed(t, filepath.Join(fresh, "Cargo.lock"), string(data))
 		if !graphSeed(t.Context(), donor, key, 0, true) || graphSeed(t.Context(), fresh, id, 0, false) || !graphSeed(t.Context(), fresh, key, 0, false) {
 			t.Fatal("expected a hit only for the matching graph key")
 		}
@@ -211,7 +202,7 @@ source = "git+example"
 			t.Errorf("unexpected seed file %s", name)
 		}
 	}
-	write(filepath.Join(dst, lib), "changed")
+	writeSeed(t, filepath.Join(dst, lib), "changed")
 	if data, err := os.ReadFile(filepath.Join(debug, lib)); err != nil || string(data) != "cached" {
 		t.Fatal("modifying the seed affected the donor")
 	}

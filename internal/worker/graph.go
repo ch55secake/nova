@@ -46,12 +46,7 @@ func prepareSnapshot(ctx context.Context, base string, src workspace.Manifest) (
 		return Ready{}, err
 	}
 	src.Files = src.Files[:src.Graph.Count]
-	ready, err := prepare(ctx, base, src)
-	if err == nil {
-		now := time.Now()
-		_ = os.Chtimes(filepath.Join(filepath.Dir(base), "files.json"), now, now)
-	}
-	return ready, err
+	return prepare(ctx, base, src)
 }
 
 // A task may already contain its declared dependency outputs. Those never

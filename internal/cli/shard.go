@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"sync"
@@ -29,17 +28,6 @@ type shardResult struct {
 	err error
 }
 
-type sharedStream struct {
-	mu *sync.Mutex
-	w  io.Writer
-}
-
-func (s sharedStream) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
-}
-
 // Resolve only the selected builder and its direct fallback. Explicit pins
 // already clear Fallback. Check the workload's executable before admitting work.
 func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirements workspace.Requirements) ([]shardHost, error) {
@@ -54,13 +42,12 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 	candidates := make([]shardHost, len(names))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	diag := sharedStream{&mu, cmd.ErrOrStderr()}
+	diag := remote.LockedWriter(&mu, cmd.ErrOrStderr())
 	for i, n := range names {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 			defer cancel()
 			builder := c.Builders[n]
-			builder.Fallback = ""
 			client := remote.SSH{Multiplex: true, Host: builder.Host, Routes: builder.Routes, Requirements: requirements, Stderr: diag}
 			d, err := client.Deploy(ctx)
 			if err != nil {
@@ -75,16 +62,22 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 		})
 	}
 	wg.Wait()
-	hosts := slices.DeleteFunc(candidates, func(h shardHost) bool { return h.slots == 0 })
+	hosts := availableShardHosts(candidates)
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("no compatible builder for %v", requirements.Tools)
 	}
-	if len(hosts) == 2 {
-		for i, h := range hosts {
-			hosts[i].builder.Fallback = c.Builders[h.name].Fallback
+	return hosts, nil
+}
+
+func availableShardHosts(candidates []shardHost) []shardHost {
+	hosts := slices.DeleteFunc(candidates, func(h shardHost) bool { return h.slots == 0 })
+	// A fallback may point back to the primary, but never to an unprobed third host.
+	for i, h := range hosts {
+		if !slices.ContainsFunc(hosts, func(other shardHost) bool { return other.name == h.builder.Fallback }) {
+			hosts[i].builder.Fallback = ""
 		}
 	}
-	return hosts, nil
+	return hosts
 }
 
 // Start one lane per slot, alternating hosts before filling second slots.
@@ -124,9 +117,14 @@ func scheduleShards(ctx context.Context, hosts []shardHost, count int, execute f
 	}
 	wg.Wait()
 	for i := range results {
-		if results[i].run.Status == "" {
-			results[i].run.Status = "cancelled"
-			results[i].err = context.Canceled
+		r := &results[i]
+		if r.run.Status != "" {
+			continue
+		}
+		if r.err != nil {
+			r.run.Status = "failed"
+		} else {
+			r.run.Status, r.err = "cancelled", context.Canceled
 		}
 	}
 	return results
@@ -200,8 +198,8 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 	results := runBatch(cmd, p, c.Policy, g, candidates, func(i int, h shardHost) shardResult {
 		child := &cobra.Command{}
 		child.SetContext(cmd.Context())
-		child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
-		child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
+		child.SetOut(remote.LockedWriter(&mu, cmd.OutOrStdout()))
+		child.SetErr(remote.LockedWriter(&mu, cmd.ErrOrStderr()))
 		var result shardResult
 		opts := runOptions{batch: &batch, snapshot: p, result: &result.run, noArtifacts: true}
 		result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
