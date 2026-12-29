@@ -101,12 +101,12 @@ tools=["git"]
 [[artifacts]]
 command=["make","build"]
 paths=["bin/app"]`)
-	check([]string{"--run", "--shared-cache", "--", "make", "build"}, "Shared cache: requires trusted host")
+	check([]string{"--shared-cache", "--", "make", "build"}, "remote (explicit nova run)", "Shared cache: requires trusted host")
 	check([]string{"--run", "--shared-cache", "--artifact", "bin/app", "--", "make", "other"}, "Shared cache: bypass")
 	check([]string{"--", "nix", "develop", "-c", "cargo", "test", "--", "private-token"}, "Opt-in: nova.toml", "cargo test rule", "Output: compact", "Policy excludes: blocked", "Not candidates: third")
 	check([]string{"--", "nix", "develop", "-c", "make", "check"}, "make check rule", "Output: compact")
 	check([]string{"--", "go", "test"}, "Autoscaling: sandbox (linux/amd64), 2 queued for 15s or wait 45s, 5 starts/day", "shared queue pressure", "rotate between submitting hosts")
-	check([]string{"--predictive", "--", "go", "test"}, "predictive with sufficient history")
+	check([]string{"--predictive", "--", "go", "test"}, "remote (explicit nova run)", "predictive with sufficient history")
 	check([]string{"--", "cargo", "fmt"}, "local (cargo fmt edits files")
 	check([]string{"--", "cargo", "test", "--message-format=json"}, "Output: full streams")
 	check([]string{"--", "ruff", "check", "--fix=private-token"}, "local (ruff local-only option --fix)")
