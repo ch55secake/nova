@@ -41,17 +41,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        id: go
         with:
           go-version-file: go.mod
-      # Go trims entries older than five days when the first worker build
-      # exits. Keep the other targets in this restored snapshot until they run.
-      - &refresh-go-cache
-        name: refresh-go-cache
-        if: steps.go.outputs.cache-hit == 'true'
-        env:
-          GOCACHE: ${{ steps.go.outputs.GOCACHE }}
-        run: find "$GOCACHE" -type f -mtime +3 -exec touch -c {} +
       - run: bash .github/scripts/install-conflux.sh
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
@@ -78,6 +69,16 @@ jobs:
               echo "::error::Reconcile $latest with the latest published release before choosing a new version."
               exit 1
             fi
+          fi
+      # Go trims entries older than five days when the first worker build
+      # exits. Keep the other targets in the restored cache until they run.
+      - &refresh-go-cache
+        name: refresh-go-cache
+        if: steps.source.outputs.published != 'true'
+        run: |
+          cache=$(go env GOCACHE)
+          if [[ -d "$cache" ]]; then
+            find "$cache" -type f -mtime +3 -exec touch -c {} +
           fi
       - name: Build workers, package Nova and verify the archives
         if: steps.source.outputs.published != 'true'
@@ -109,10 +110,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        id: go
         with:
           go-version-file: go.mod
-      - *refresh-go-cache
       - run: bash .github/scripts/install-conflux.sh
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
@@ -142,6 +141,7 @@ jobs:
               exit 1
             fi
           fi
+      - *refresh-go-cache
       - name: Build workers, package Nova and verify the archives
         if: steps.source.outputs.published != 'true'
         id: package
