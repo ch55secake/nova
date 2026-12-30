@@ -36,19 +36,23 @@ jobs:
       tag: ${{ steps.package.outputs.tag }}
       artifact: ${{ steps.package.outputs.artifact }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
       - run: bash .github/scripts/install-conflux.sh
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+      - &goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
           version: v2.20.6
           install-only: true
-      - name: Check for a previously tagged run
+      - &source-check
+        name: check-source-tag
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,7 +84,7 @@ jobs:
           if [[ -d "$cache" ]]; then
             find "$cache" -type f -mtime +3 -exec touch -c {} +
           fi
-      - name: Build workers, package Nova and verify the archives
+      - name: package-and-verify
         if: steps.source.outputs.published != 'true'
         id: package
         env:
@@ -105,53 +109,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
+      - *checkout
+      - *setup-go
       - run: bash .github/scripts/install-conflux.sh
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
-        with:
-          version: v2.20.6
-          install-only: true
-      - name: Rehearse on the PR merge commit in this checkout only
+      - *goreleaser
+      - name: rehearse-pr-merge
         run: git switch -C main "$GITHUB_SHA"
-      - name: Check for a previously tagged run
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag=$(git tag --points-at HEAD | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/')
-          if [[ -n "$tag" ]]; then
-            [[ -z "$VERSION" || "v$VERSION" == "$tag" ]]
-            conflux verify --tag "$tag" || {
-              echo "::error::Check $tag and rerun the original failed release job to reuse its archives."
-              exit 1
-            }
-            echo "published=true" >> "$GITHUB_OUTPUT"
-          else
-            latest=$(git tag --merged HEAD --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++')
-            if [[ "$latest" != "$(gh release view --json tagName --jq .tagName)" ]]; then
-              echo "::error::Reconcile $latest with the latest published release before choosing a new version."
-              exit 1
-            fi
-          fi
+      - *source-check
       - *refresh-go-cache
-      - name: Build workers, package Nova and verify the archives
+      - name: package-and-verify
         if: steps.source.outputs.published != 'true'
-        id: package
         env:
           VERSION: ${{ inputs.version }}
-        run: |
-          conflux release --version "$VERSION" --apply
-          tag=$(jq -er .Tag release.json)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "artifact=nova-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: conflux release --version "$VERSION" --apply
 
   release:
     needs: package
@@ -163,15 +133,12 @@ jobs:
     env:
       CONFLUX_RESONANCE_PROJECT: nova
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
       - run: bash .github/scripts/install-conflux.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.package.outputs.artifact }}
-      - name: Publish only the verified handoff for this commit
+      - name: publish-verified-handoff
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.package.outputs.tag }}
@@ -200,7 +167,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Trigger Homebrew formula update
+      - name: trigger-homebrew-update
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |

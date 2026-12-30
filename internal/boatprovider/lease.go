@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	boat "github.com/caelurium/boat-sdk-go"
+	"github.com/ch55secake/nova/internal/atomicfile"
 )
 
 var ErrGone = errors.New("expired Boat lease")
@@ -23,58 +25,73 @@ type lease struct {
 	connect   func(context.Context, string) error
 }
 
-func (p Provider) Run(ctx context.Context, action, name string) (string, error) {
+func (p Provider) lease(name string, tokens boat.TokenSource) (lease, error) {
 	if !validLease.MatchString(name) {
-		return "", errors.New("invalid Nova lease ID")
+		return lease{}, errors.New("invalid Nova lease ID")
 	}
-	l := lease{
-		client: boat.Client{Tokens: p, Transport: p.transport},
+	return lease{
+		client: boat.Client{Tokens: tokens, Transport: p.transport},
 		name:   name, dir: filepath.Dir(p.SSHConfig(name)),
 		seconds: int(p.TTL / time.Second), connect: p.connect,
+	}, nil
+}
+
+func (p Provider) Run(ctx context.Context, action, name string) (string, error) {
+	l, err := p.lease(name, p)
+	if err != nil {
+		return "", err
 	}
-	err := l.run(ctx, action)
+	err = l.run(ctx, action)
 	if e, ok := errors.AsType[*boat.HTTPError](err); ok && e.Status == http.StatusUnauthorized {
 		return "", fmt.Errorf("%w; run nova provider login %s", err, p.Name)
 	}
 	return name, err
 }
 
+func (l lease) sandboxID() (string, error) {
+	data, err := os.ReadFile(filepath.Join(l.dir, "id"))
+	return strings.TrimSpace(string(data)), err
+}
+
+func (l lease) sandbox(ctx context.Context, id string) (boat.Sandbox, error) {
+	vm, err := l.client.GetSandbox(ctx, id)
+	if err == nil && vm.Labels["nova-lease"] != l.name {
+		return boat.Sandbox{}, errors.New("unexpected Boat sandbox lease label")
+	}
+	return vm, err
+}
+
 func (l lease) run(ctx context.Context, action string) error {
-	path := filepath.Join(l.dir, "id")
-	if action == "create" {
-		return l.create(ctx, path)
+	switch action {
+	case "create":
+		return l.create(ctx)
+	case "destroy":
+		ids, err := l.sandboxIDs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := l.delete(ctx, id); err != nil {
+				return err
+			}
+		}
+		return os.RemoveAll(l.dir)
 	}
-	data, err := os.ReadFile(path)
-	if action == "destroy" && os.IsNotExist(err) {
-		return l.recoverCreate(ctx)
-	}
+	id, err := l.sandboxID()
 	if err != nil {
 		return err
 	}
-	id := string(data)
 	switch action {
 	case "renew":
 		_, err := l.client.ExtendSandbox(ctx, id, l.seconds)
 		return err
-	case "check", "destroy":
-		vm, err := l.client.GetSandbox(ctx, id)
+	case "check":
+		vm, err := l.sandbox(ctx, id)
 		if errors.Is(err, boat.ErrSandboxNotFound) {
-			if action == "check" {
-				return ErrGone
-			}
-			return os.RemoveAll(l.dir)
+			return ErrGone
 		}
 		if err != nil {
 			return err
-		}
-		if vm.Labels["nova-lease"] != l.name {
-			return errors.New("unexpected Boat sandbox lease label")
-		}
-		if action == "destroy" {
-			if err := l.delete(ctx, id); err != nil {
-				return err
-			}
-			return os.RemoveAll(l.dir)
 		}
 		switch vm.State {
 		case "archived", "deleted":
@@ -103,7 +120,7 @@ func (l lease) run(ctx context.Context, action string) error {
 	}
 }
 
-func (l lease) create(ctx context.Context, path string) error {
+func (l lease) create(ctx context.Context) error {
 	// Fail before leaving any local lease state if sign-in is required.
 	if _, err := l.client.Tokens.AccessToken(ctx); err != nil {
 		return err
@@ -124,7 +141,7 @@ func (l lease) create(ctx context.Context, path string) error {
 		return err
 	}
 	id := created.Sandbox.ID
-	if err := os.WriteFile(path, []byte(id), 0600); err != nil {
+	if err := atomicfile.Write(filepath.Join(l.dir, "id"), ".id-*", []byte(id), nil); err != nil {
 		return err
 	}
 	vm, err := l.client.WaitReady(ctx, id)
@@ -137,23 +154,39 @@ func (l lease) create(ctx context.Context, path string) error {
 	return l.connect(ctx, l.name)
 }
 
-// A cancelled create may have reached Boat before its ID was saved. Collect
-// the whole result set before deleting so pagination is stable.
-func (l lease) recoverCreate(ctx context.Context) error {
-	if _, err := os.Stat(l.dir); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
+// Login and destruction must identify the same sandbox. Older interrupted
+// creates could leave a missing or truncated ID. Recover by lease label and
+// any usable ID prefix, collecting every page before deleting anything.
+func (l lease) sandboxIDs(ctx context.Context) ([]string, error) {
+	id, err := l.sandboxID()
+	if err == nil {
+		if _, err = l.sandbox(ctx, id); err == nil {
+			return []string{id}, nil
+		}
+	}
+	if os.IsNotExist(err) {
+		if _, err := os.Stat(l.dir); os.IsNotExist(err) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+	} else if errors.Is(err, boat.ErrInvalidID) {
+		id = ""
+	} else if !errors.Is(err, boat.ErrSandboxNotFound) {
+		return nil, err
 	}
 	options := boat.ListOptions{Labels: []string{"nova-lease=" + l.name}}
 	var ids []string
 	for {
 		page, err := l.client.ListSandboxes(ctx, options)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, vm := range page.Sandboxes {
 			if vm.Labels["nova-lease"] == l.name {
+				if vm.ID == "" || !strings.HasPrefix(vm.ID, id) {
+					return nil, boat.ErrInvalidResponse
+				}
 				ids = append(ids, vm.ID)
 			}
 		}
@@ -162,12 +195,7 @@ func (l lease) recoverCreate(ctx context.Context) error {
 		}
 		options.Cursor = page.PageInfo.NextCursor
 	}
-	for _, id := range ids {
-		if err := l.delete(ctx, id); err != nil {
-			return err
-		}
-	}
-	return os.RemoveAll(l.dir)
+	return ids, nil
 }
 
 func (l lease) delete(ctx context.Context, id string) error {

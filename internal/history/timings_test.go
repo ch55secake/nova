@@ -8,12 +8,7 @@ import (
 )
 
 func TestRecentTimings(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openTempStore(t)
 	now := time.Unix(2000000000, 0)
 	base := build.Run{Root: "checkout", Dir: "src", Builder: "one", Platform: "linux/amd64", Argv: []string{"test", "two words", ""}, Started: now, Status: "succeeded", Total: 10 * time.Second, Execution: 6 * time.Second}
 	save := func(r build.Run) {

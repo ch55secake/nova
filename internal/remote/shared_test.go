@@ -3,7 +3,6 @@ package remote
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,14 +41,7 @@ func TestSharedTrust(t *testing.T) {
 // Include worker startup, source sync and retrieval in each wall time.
 func testSharedResults(t *testing.T, one, two SSH, d Deployment) {
 	root := t.TempDir()
-	var source strings.Builder
-	source.WriteString("package sample\n")
-	for i := range 1500 {
-		fmt.Fprintf(&source, "func F%d(x int) int { return x+%d }\n", i, i)
-	}
-	if err := os.WriteFile(filepath.Join(root, "sample.go"), []byte(source.String()), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testGoFixture(t, filepath.Join(root, "sample.go"), "sample")
 	policy := &config.SharedCache{Path: t.TempDir(), Namespace: "test", Identity: filepath.Join(t.TempDir(), "identity"), EntryMiB: 8, MaxMiB: 16}
 	if err := os.Mkdir(filepath.Join(policy.Path, "nova-v1-test"), 0700); err != nil {
 		t.Fatal(err)

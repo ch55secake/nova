@@ -56,7 +56,15 @@ func TestArtifactCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(c.dir, string(digest)), []byte("corrupt"), 0600); err != nil {
+	blob := filepath.Join(c.dir, string(digest))
+	if err := os.WriteFile(blob, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(c, false)
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blob, 0700); err != nil {
 		t.Fatal(err)
 	}
 	check(c, false)

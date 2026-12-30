@@ -27,25 +27,13 @@ func (p Pressure) Predict(ctx context.Context, platform string, now time.Time) P
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Millisecond)
 	defer cancel()
 	since := now.Add(-14 * 24 * time.Hour).UnixNano()
-	starts, err := p.db.QueryContext(ctx, `SELECT max(provision_ns,
+	boot, err := scanDurations(ctx, p.db, `SELECT max(provision_ns,
 		started_ns+total_ns-start_ns-sync_ns-execution_ns-retrieval_ns)
 		FROM pressure JOIN builds ON builds.id=pressure.build_id
 		WHERE provider=? AND platform=? AND outcome='won' AND status='succeeded'
 		AND start_ns BETWEEN ? AND ? AND provision_ns>0 ORDER BY start_ns DESC LIMIT 9`,
 		p.provider, platform, since, now.UnixNano())
-	if err != nil {
-		return Prediction{}
-	}
-	defer func() { _ = starts.Close() }()
-	var boot []time.Duration
-	for starts.Next() {
-		var d time.Duration
-		if starts.Scan(&d) != nil {
-			return Prediction{}
-		}
-		boot = append(boot, d)
-	}
-	if starts.Err() != nil || len(boot) < 3 {
+	if err != nil || len(boot) < 3 {
 		return Prediction{}
 	}
 	var queue, finish, work []time.Duration

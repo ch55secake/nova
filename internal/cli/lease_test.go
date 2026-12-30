@@ -16,14 +16,7 @@ import (
 
 func TestBuiltinBoatLogin(t *testing.T) {
 	keyring.MockInit()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
-	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(base, "nova")
+	_, dir := testHome(t)
 	path := filepath.Join(dir, "config.toml")
 	if out, err := run(path, "provider", "status", "boat"); err != nil || !strings.Contains(out, "no active lease") {
 		t.Fatal(out, err)
@@ -59,7 +52,8 @@ destroy = ["/bin/false"]
 	if err := os.WriteFile(policy, []byte(legacy), 0400); err != nil {
 		t.Fatal(err)
 	}
-	if load().BoatClientID != "" {
+	pending := load()
+	if pending.BoatClientID != "" {
 		t.Fatal("replaced hooks before login")
 	}
 	cmd := New("test")
@@ -69,11 +63,32 @@ destroy = ["/bin/false"]
 	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) || load().BoatClientID != "" {
 		t.Fatalf("cancelled login: %v", err)
 	}
+	// A hook lease may have started while the browser was open.
+	if err := native.save(sessionState{ID: newLeaseID(), Host: "hook"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := native.saveLogin(t.Context(), boat.Tokens{RefreshToken: "other"}); err == nil || !strings.Contains(err.Error(), "nova providers stop boat") {
+		t.Fatalf("login with an unverifiable lease: %v", err)
+	}
+	if load().BoatClientID != "" {
+		t.Fatal("switched an active hook lease to the native provider")
+	}
+	if err := os.Remove(filepath.Join(native.dir, "session.json")); err != nil {
+		t.Fatal(err)
+	}
 	if err := native.saveLogin(t.Context(), boat.Tokens{RefreshToken: "mock"}); err != nil {
 		t.Fatal(err)
 	}
 	if p := load(); p.BoatClientID != native.BoatClientID || p.IdleTimeout != "1h" || len(p.Create) > 0 {
 		t.Fatal("did not switch to native Boat")
+	}
+	if err := pending.locked(t.Context(), func(sessionState) error {
+		if pending.BoatClientID != native.BoatClientID {
+			t.Fatal("queued command retained hooks from before login")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(policy); err != nil || string(data) != legacy {
 		t.Fatal("modified user policy", err)
@@ -82,14 +97,7 @@ destroy = ["/bin/false"]
 
 func TestNativeBoatPolicy(t *testing.T) {
 	keyring.MockInit()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", home)
-	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(base, "nova")
+	_, dir := testHome(t)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +110,8 @@ func TestNativeBoatPolicy(t *testing.T) {
 	path := filepath.Join(dir, "config.toml")
 	for _, invalid := range []string{"", "idle_timeout='750h'", "idle_timeout='2h'\ncheck=['/bin/true']"} {
 		write(invalid)
-		if _, err := run(path, "providers", "status", "cloud"); err == nil {
-			t.Fatalf("accepted invalid Boat policy: %s", invalid)
+		if _, err := run(path, "providers", "status", "cloud"); err == nil || !strings.Contains(err.Error(), `provider "cloud"`) {
+			t.Fatalf("invalid Boat policy %q: %v", invalid, err)
 		}
 	}
 	write("idle_timeout='2h'")
@@ -187,9 +195,7 @@ func TestLeaseLifecycle(t *testing.T) {
 }
 
 func TestProviderOnlyFromUserPolicy(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	dir, _ := testHome(t)
 	path := filepath.Join(dir, "config.toml")
 	if _, err := run(path, "run", "--provision", "vm", "--", "true"); err == nil || !strings.Contains(err.Error(), "unknown provider") {
 		t.Fatalf("missing provider: %v", err)
