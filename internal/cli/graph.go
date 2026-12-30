@@ -119,8 +119,8 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 			project := g.project(p, task)
 			child := &cobra.Command{}
 			child.SetContext(cmd.Context())
-			child.SetOut(sharedStream{&mu, cmd.OutOrStdout()})
-			child.SetErr(sharedStream{&mu, cmd.ErrOrStderr()})
+			child.SetOut(remote.LockedWriter(&mu, cmd.OutOrStdout()))
+			child.SetErr(remote.LockedWriter(&mu, cmd.ErrOrStderr()))
 			var result shardResult
 			opts := runOptions{batch: &batch, profile: profile, snapshot: project, result: &result.run, artifacts: task.Outputs, noArtifacts: len(task.Outputs) == 0}
 			h.builder.Fallback = ""

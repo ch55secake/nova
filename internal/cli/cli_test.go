@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func testHome(t testing.TB) (string, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home, filepath.Join(configDir, "nova")
+}
+
 func run(path string, args ...string) (string, error) {
 	cmd := New("1.2.3")
 	cmd.SetArgs(append([]string{"--config", path}, args...))
@@ -19,7 +31,8 @@ func run(path string, args ...string) (string, error) {
 }
 
 func TestBuilderLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nova", "config.toml")
+	dir, _ := testHome(t)
+	path := filepath.Join(dir, "nova", "config.toml")
 	check := func(want string, args ...string) {
 		t.Helper()
 		got, err := run(path, args...)
@@ -52,7 +65,8 @@ func TestBuilderLifecycle(t *testing.T) {
 }
 
 func TestRejectInvalidChanges(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
+	dir, _ := testHome(t)
+	path := filepath.Join(dir, "config.toml")
 	if _, err := run(path, "builders", "add", "mac-builder"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,18 +94,12 @@ func TestRejectInvalidChanges(t *testing.T) {
 }
 
 func TestUserPolicy(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir, cfg := testHome(t)
 	path := filepath.Join(dir, "custom.toml")
 	if _, err := run(path, "builders", "add", "demo", "--host", "private.local"); err != nil {
 		t.Fatal(err)
 	}
-	policy := filepath.Join(configDir, "nova", "policy.toml")
+	policy := filepath.Join(cfg, "policy.toml")
 	if err := os.MkdirAll(filepath.Dir(policy), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +114,7 @@ func TestUserPolicy(t *testing.T) {
 }
 
 func TestDoctor(t *testing.T) {
-	dir := t.TempDir()
+	dir, cfg := testHome(t)
 	path := filepath.Join(dir, "config.toml")
 	// Run the actual diagnostic script against a minimal remote PATH.
 	for name, script := range map[string]string{
@@ -121,16 +129,10 @@ exec /bin/sh -c "$8"`,
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	cfg, err := os.UserConfigDir()
-	if err != nil {
+	if err := os.MkdirAll(cfg, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(cfg, "nova"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg, "nova", "policy.toml"), []byte("[routes]\noffline = ['linux-box']"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte("[routes]\noffline = ['linux-box']"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)

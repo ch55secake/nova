@@ -74,7 +74,7 @@ func (s SSH) greet(ctx context.Context) *session {
 		return nil
 	}
 	mu := new(sync.Mutex)
-	s.Stderr = lockedWriter{mu, s.Stderr}
+	s.Stderr = LockedWriter(mu, s.Stderr)
 	if len(s.Routes) > 0 {
 		probe, stop := context.WithTimeout(ctx, time.Minute)
 		_, err := s.Detect(probe)

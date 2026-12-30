@@ -42,6 +42,8 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	defer cancel()
 	src := workspace.Manifest{ID: strings.Repeat("c", 64), Dir: "subdir"}
 	var result build.Run
+	var diag bytes.Buffer
+	client.Stderr = &diag
 	run := func(script string, outputs ...string) (int, error) {
 		t.Helper()
 		req := worker.Request{
@@ -49,11 +51,11 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 			Argv: []string{"sh", "-ec", "cd ..\n" + script}, Artifacts: outputs,
 		}
 		var stdout, stderr bytes.Buffer
-		client.Stderr = &stderr
+		diag.Reset()
 		result = build.Run{Started: time.Now(), Root: root}
 		code, err := client.schedule(ctx, d, req, &result, Streams{&stdout, &stderr}, nil)
-		if stdout.Len() != 0 || stderr.Len() != 0 {
-			t.Logf("stdout: %q, stderr: %q", stdout.String(), stderr.String())
+		if stdout.Len() != 0 || stderr.Len() != 0 || diag.Len() != 0 {
+			t.Logf("stdout: %q, stderr: %q, diagnostics: %q", stdout.String(), stderr.String(), diag.String())
 		}
 		return code, err
 	}
@@ -192,4 +194,11 @@ func testArtifacts(t *testing.T, client SSH, d Deployment) {
 	if _, err := os.Stat(filepath.Join(outside, "file")); !os.IsNotExist(err) {
 		t.Fatal("output escaped the project")
 	}
+
+	src.CacheProbe = "echo v1"
+	code, err = run(`printf ok > out; mv "$HOME/.nova/artifacts-v1" "$HOME/retired"`, "out")
+	if err != nil || code != 0 || !strings.Contains(diag.String(), "could not cache artifact") {
+		t.Fatalf("cache publication failure: %d, %v, %s", code, err, diag.String())
+	}
+	checkFile("out", "ok")
 }

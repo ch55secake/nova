@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/ch55secake/nova/internal/atomicfile"
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/workspace"
 )
@@ -175,19 +176,7 @@ func (c *artifactCache) save() error {
 	if err := os.Rename(tmp, filepath.Join(c.dir, digest)); err != nil {
 		return err
 	}
-	index, err := os.CreateTemp(c.dir, ".action-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(index.Name()) }()
-	_, err = index.WriteString(digest)
-	if closeErr := index.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(index.Name(), c.action)
+	return atomicfile.Write(c.action, ".action-*", []byte(digest), nil)
 }
 
 func (c *artifactCache) restore() (bool, error) {
@@ -202,7 +191,15 @@ func (c *artifactCache) restore() (bool, error) {
 	if _, err := hex.DecodeString(digest); err != nil || len(digest) != 64 {
 		return false, nil
 	}
-	src, err := os.Open(filepath.Join(c.dir, digest))
+	path := filepath.Join(c.dir, digest)
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	src, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return false, nil
 	}

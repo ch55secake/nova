@@ -10,6 +10,16 @@ import (
 	"github.com/ch55secake/nova/internal/history"
 )
 
+func openStore(t testing.TB) *history.Store {
+	t.Helper()
+	store, err := history.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
 func TestBuildOrigin(t *testing.T) {
 	t.Setenv("CI", "")
 	t.Setenv("OPENCODE_SESSION_ID", "")
@@ -29,14 +39,9 @@ func TestBuildOrigin(t *testing.T) {
 }
 
 func TestSessionViews(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home, _ := testHome(t)
 	path := filepath.Join(home, "config.toml")
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	for i, status := range []string{"succeeded", "succeeded", "failed", "cancelled", build.Running, build.Queued} {
 		r := build.Run{Session: "codex:abc", Status: status, Started: time.Now(), Project: "app", Root: "/src/app", Builder: "linux", Argv: []string{"make", "check"}}
 		if i < 2 {

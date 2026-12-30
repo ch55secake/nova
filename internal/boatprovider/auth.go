@@ -103,7 +103,26 @@ func authorize(ctx context.Context, oauth *boat.OAuth, open func(string)) (boat.
 	}
 }
 
-func (p Provider) Save(tokens boat.Tokens) error {
+// SaveLogin runs under the provider gate. Check the proposed grant before
+// changing the keyring, even when the old grant can no longer be refreshed.
+func (p Provider) SaveLogin(ctx context.Context, name string, tokens boat.Tokens) error {
+	if name != "" {
+		l, err := p.lease(name, boat.StaticToken(tokens.AccessToken))
+		if err != nil {
+			return err
+		}
+		ids, err := l.sandboxIDs(ctx)
+		if err == nil && len(ids) == 0 {
+			err = errors.New("no matching Boat sandbox visible")
+		}
+		if err != nil {
+			return fmt.Errorf("verify access to %s: %w; sign in with the original account or run nova providers stop %s first", name, err, p.Name)
+		}
+	}
+	return p.save(tokens)
+}
+
+func (p Provider) save(tokens boat.Tokens) error {
 	data, err := json.Marshal(tokens)
 	if err != nil {
 		return err
@@ -140,12 +159,12 @@ func (p Provider) AccessToken(ctx context.Context) (string, error) {
 		// starts, finish saving the grant even if overflow is withdrawn.
 		rotation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		if err := p.Save(boat.Tokens{}); err != nil {
+		if err := p.save(boat.Tokens{}); err != nil {
 			return "", err
 		}
 		tokens, err = oauth.Refresh(rotation, tokens.RefreshToken)
 		if err == nil {
-			err = p.Save(tokens)
+			err = p.save(tokens)
 		}
 	}
 	if err == nil {

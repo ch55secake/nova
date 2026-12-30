@@ -19,11 +19,7 @@ import (
 
 func TestOverflowPolicy(t *testing.T) {
 	p := testPool(t)
-	s, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	policy := p.policy
@@ -161,11 +157,7 @@ func TestOverflowPolicy(t *testing.T) {
 
 func TestSharedPressure(t *testing.T) {
 	p := testPool(t)
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	policy := p.policy
 	policy.Autoscaling = config.Autoscaling{Enabled: true, Provider: p.provider, Platform: "linux/amd64",
 		Daily: 1, MinQueued: 2, Pressure: "15s", MaxWait: "45s"}
@@ -229,11 +221,7 @@ func TestSharedPressure(t *testing.T) {
 func predictiveFixture(t testing.TB) (config.Policy, *history.Store, func() build.Run) {
 	t.Helper()
 	p := testPool(t)
-	s, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := openStore(t)
 	policy := p.policy
 	policy.Autoscaling = config.Autoscaling{Enabled: true, Provider: p.provider, Platform: "linux/amd64",
 		Daily: 4, MinQueued: 1, Pressure: "3s", MaxWait: "8s", Predictive: true}

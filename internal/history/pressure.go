@@ -56,21 +56,9 @@ func (p Pressure) Demand(ctx context.Context, n int) (int, time.Duration, error)
 // The independent maximum wait still applies.
 func (p Pressure) Short(ctx context.Context) (bool, error) {
 	median := func(query string, arg any) (time.Duration, error) {
-		rows, err := p.db.QueryContext(ctx, query, arg)
-		if err != nil {
+		samples, err := scanDurations(ctx, p.db, query, arg)
+		if err != nil || len(samples) < 3 {
 			return 0, err
-		}
-		defer func() { _ = rows.Close() }()
-		var samples []time.Duration
-		for rows.Next() {
-			var d time.Duration
-			if err := rows.Scan(&d); err != nil {
-				return 0, err
-			}
-			samples = append(samples, d)
-		}
-		if rows.Err() != nil || len(samples) < 3 {
-			return 0, rows.Err()
 		}
 		return sampleMedian(samples), nil
 	}
@@ -97,25 +85,13 @@ func (s *Store) Capacity(ctx context.Context, provider string, now time.Time) (t
 	if err != nil {
 		return 0, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT provision_ns FROM pressure WHERE provider=?
+	samples, err := scanDurations(ctx, s.db, `SELECT provision_ns FROM pressure WHERE provider=?
 		AND start_ns BETWEEN ? AND ? AND provision_ns>0 AND outcome='won'
 		ORDER BY start_ns DESC LIMIT 9`, provider, now.Add(-14*24*time.Hour).UnixNano(), now.UnixNano())
-	if err != nil {
+	if len(samples) < 3 {
 		return 0, starts, err
 	}
-	defer func() { _ = rows.Close() }()
-	var samples []time.Duration
-	for rows.Next() {
-		var d time.Duration
-		if err := rows.Scan(&d); err != nil {
-			return 0, starts, err
-		}
-		samples = append(samples, d)
-	}
-	if len(samples) < 3 {
-		return 0, starts, rows.Err()
-	}
-	return sampleMedian(samples), starts, rows.Err()
+	return sampleMedian(samples), starts, err
 }
 
 // Called under the provider's lifecycle lock. Reserve a start before the

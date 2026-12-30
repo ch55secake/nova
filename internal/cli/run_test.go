@@ -10,6 +10,7 @@ import (
 )
 
 func TestCommandArguments(t *testing.T) {
+	home, _ := testHome(t)
 	for _, tc := range []struct {
 		prefix []string
 		argv   []string
@@ -33,7 +34,7 @@ func TestCommandArguments(t *testing.T) {
 			t.Fatal(err)
 		}
 		run.RunE = capture
-		root.SetArgs(slices.Concat([]string{"--config", filepath.Join(t.TempDir(), "config.toml")}, tc.prefix, tc.argv))
+		root.SetArgs(slices.Concat([]string{"--config", filepath.Join(home, "config.toml")}, tc.prefix, tc.argv))
 		if err := root.Execute(); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +45,8 @@ func TestCommandArguments(t *testing.T) {
 }
 
 func TestConflictingBuilderFlags(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
+	home, _ := testHome(t)
+	path := filepath.Join(home, "config.toml")
 	for _, args := range [][]string{
 		{"--prefer", "linux-builder", "-b", "mac-builder", "make"},
 		{"-b", "mac-builder", "run", "--prefer", "linux-builder", "--", "make"},
@@ -56,8 +58,9 @@ func TestConflictingBuilderFlags(t *testing.T) {
 }
 
 func TestArtifactFlags(t *testing.T) {
+	home, _ := testHome(t)
 	cmd := New("dev")
-	cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "config.toml"), "run",
+	cmd.SetArgs([]string{"--config", filepath.Join(home, "config.toml"), "run",
 		"--artifact", "one,two", "--artifact", "three", "--", "make", "--artifact", "four"})
 	run, _, err := cmd.Find([]string{"run"})
 	if err != nil {

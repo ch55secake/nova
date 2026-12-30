@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ch55secake/nova/internal/atomicfile"
 )
 
 //go:embed init.zsh
-var initZsh string
+var initZsh []byte
 
 const hook = `[[ ! -r "$HOME/.nova/agents/init.zsh" ]] || source "$HOME/.nova/agents/init.zsh" # nova agents`
 
@@ -89,7 +91,7 @@ func Integrate(action, dir string) (string, error) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		return "", err
 	}
-	if err := replace(init, initZsh, 0o600); err != nil {
+	if err := atomicfile.Write(init, ".nova-init-*", initZsh, new(os.FileMode(0o600))); err != nil {
 		return "", err
 	}
 	if err := symlink(exe, link); err != nil {
@@ -192,24 +194,5 @@ func editStartup(path string, install bool) error {
 	} else {
 		text = strings.Join(slices.DeleteFunc(lines, func(line string) bool { return line == hook }), "\n")
 	}
-	return replace(path, text, mode)
-}
-
-func replace(path, text string, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".nova-init-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	err = f.Chmod(mode)
-	if err == nil {
-		_, err = f.WriteString(text)
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return atomicfile.Write(path, ".nova-init-*", []byte(text), &mode)
 }

@@ -66,7 +66,7 @@ class Example(unittest.TestCase):
 }
 
 func TestAffectedSnapshot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home, _ := testHome(t)
 	t.Chdir(t.TempDir())
 	root, err := os.Getwd()
 	if err != nil {
@@ -107,10 +107,14 @@ func TestAffectedSnapshot(t *testing.T) {
 	if err := os.Remove("z.go"); err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"--base=HEAD", "--base=missing", "--full"} {
-		out, err := run(filepath.Join(t.TempDir(), "config.toml"), "affected", "--plan", flag, "--", "go", "test", "./...", "-run", "Test Two")
-		if err != nil || !strings.Contains(out, "full suite") || !strings.Contains(out, `go test ./... -run "Test Two"`) {
-			t.Fatalf("plan: %s %v", out, err)
+	for _, tc := range []struct{ flag, reason string }{
+		{"--base=HEAD", "deleted, renamed or excluded base files"},
+		{"--base=missing", "git rev-parse:"},
+		{"--full", "requested"},
+	} {
+		out, err := run(filepath.Join(home, "config.toml"), "affected", "--plan", tc.flag, "--", "go", "test", "./...", "-run", "Test Two")
+		if err != nil || !strings.Contains(out, "full suite ("+tc.reason) || !strings.Contains(out, `go test ./... -run "Test Two"`) {
+			t.Fatalf("plan %s: %s %v", tc.flag, out, err)
 		}
 	}
 }

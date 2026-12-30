@@ -417,6 +417,10 @@ Login opens a browser and listens on a temporary loopback port. Grant
 `exec` and `network.write`. Nova stores the grant in macOS Keychain or
 Linux Secret Service and rotates tokens under the provider lock. If login
 is required again, background builds keep waiting on permanent builders.
+With an active lease, Nova checks that the new login can read the same
+sandbox and its lease label before saving the grant. For an interrupted
+creation, Nova checks the label and any usable part of the saved ID.
+If verification fails, Nova keeps the current credentials and provider.
 Stop the lease before switching accounts or revoking access. Provisioning
 can incur charges; automatic overflow still requires the autoscaling policy
 above with `provider = "boat"`.
@@ -901,8 +905,10 @@ follow links to external inputs or fingerprint unsynced state.
 
 Successful outputs are copied into `~/.nova/artifacts-v1` (private to the SSH
 user, shared across replicas). Nova verifies SHA-256 over permissions and bytes
-before restoring a copy. Missing or corrupt blobs trigger a build. There is no
-automatic eviction; remove that directory on the idle builder to reclaim space.
+before restoring a copy. Missing or corrupt blobs trigger a build. If saving
+the cache entry fails, Nova reports the error and still retrieves the output.
+There is no automatic eviction; remove that directory on the idle builder to
+reclaim space.
 
 ## Shared deterministic results
 

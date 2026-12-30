@@ -16,6 +16,9 @@ func TestAgentLifecycle(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
 	for _, action := range []string{"agents", "agents", "status", "remove", "remove"} {
 		message, err := Integrate(action, "")
 		if err != nil {
@@ -30,6 +33,9 @@ func TestAgentLifecycle(t *testing.T) {
 		}
 		if data, err := os.ReadFile(path); err != nil || string(data) != want {
 			t.Fatalf("after %s: %q %v", action, data, err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+			t.Fatalf("startup permissions after %s: %v %v", action, info, err)
 		}
 	}
 	if err := os.Rename(path, path+".managed"); err != nil {
