@@ -12,7 +12,7 @@ workers:
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -buildvcs=false -ldflags="-s -w" -o $(WORKERS)-darwin-arm64 ./cmd/nova-worker
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -buildvcs=false -ldflags="-s -w" -o $(WORKERS)-linux-amd64 ./cmd/nova-worker
 
-test:
+test: workers
 	$(GO) test ./...
 
 lint:

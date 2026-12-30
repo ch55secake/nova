@@ -243,7 +243,12 @@ func projectRoot(cwd string) (string, bool, error) {
 		if dir == filepath.Dir(dir) {
 			if project == "" {
 				home, _ := os.UserHomeDir()
-				if cwd == home || cwd == dir {
+				homeInfo, _ := os.Stat(home)
+				here, err := os.Stat(cwd)
+				if err != nil {
+					return "", false, err
+				}
+				if cwd == dir || os.SameFile(here, homeInfo) {
 					return "", false, fmt.Errorf("select a project directory before syncing %s", cwd)
 				}
 				project = cwd

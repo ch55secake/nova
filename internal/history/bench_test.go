@@ -8,12 +8,7 @@ import (
 )
 
 func TestBenchmarkBaseline(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openTempStore(t)
 	r := build.Run{Builder: "one", Argv: []string{"cargo", "build"}, Bench: &build.Benchmark{Toolchain: "v1"}}
 	r.Bench.Samples[0] = []time.Duration{time.Second}
 	record := func(want int) {

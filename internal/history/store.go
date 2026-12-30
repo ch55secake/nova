@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -256,54 +257,39 @@ func (s *Store) save(r *build.Run, onFinish func(*sql.Tx, int64) error) error {
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO build_sessions VALUES(?,?,?)`, id, r.Session, r.CacheHit); err != nil {
 		return err
 	}
-	if r.Shared != nil && pid == nil {
-		data, err := json.Marshal(r.Shared)
-		if err != nil {
+	if pid == nil {
+		writeJSON := func(enabled bool, query string, value any, extra ...any) error {
+			if !enabled {
+				return nil
+			}
+			data, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			args := append([]any{id}, extra...)
+			_, err = tx.Exec(query, append(args, string(data))...)
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO shared_results VALUES(?,?)`, id, string(data)); err != nil {
+		if err := writeJSON(r.Shared != nil, `INSERT OR REPLACE INTO shared_results VALUES(?,?)`, r.Shared); err != nil {
 			return err
 		}
-	}
-	if len(r.Admissions) > 0 && pid == nil {
-		data, err := json.Marshal(r.Admissions)
-		if err != nil {
+		if err := writeJSON(len(r.Admissions) > 0, `INSERT OR REPLACE INTO build_admissions VALUES(?,?)`, r.Admissions); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_admissions VALUES(?,?)`, id, string(data)); err != nil {
+		if err := writeJSON(r.Usage != nil, `INSERT OR REPLACE INTO build_usage VALUES(?,?,?)`, r.Usage, r.RepositoryID); err != nil {
 			return err
 		}
-	}
-	if r.Usage != nil && pid == nil {
-		data, err := json.Marshal(r.Usage)
-		if err != nil {
+		if err := writeJSON(r.Profile, `INSERT OR REPLACE INTO build_profiles VALUES(?,?)`, r.Spans); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_usage VALUES(?,?,?)`, id, r.RepositoryID, string(data)); err != nil {
+		if err := writeJSON(r.Hint.Tools != "" || r.Affinity != nil, `INSERT OR REPLACE INTO build_affinity VALUES(?,?,?,?,?)`,
+			r.Affinity, r.Hint.Tools, r.Hint.Generation, r.ColdWorkspace); err != nil {
 			return err
 		}
-	}
-	if r.Profile && pid == nil {
-		data, err := json.Marshal(r.Spans)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_profiles VALUES(?,?)`, id, string(data)); err != nil {
-			return err
-		}
-	}
-	if pid == nil && (r.Hint.Tools != "" || r.Affinity != nil) {
-		data, err := json.Marshal(r.Affinity)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO build_affinity VALUES(?,?,?,?,?)`, id, r.Hint.Tools, r.Hint.Generation, r.ColdWorkspace, string(data)); err != nil {
-			return err
-		}
-	}
-	if pid == nil && onFinish != nil {
-		if err := onFinish(tx, id); err != nil {
-			return err
+		if onFinish != nil {
+			if err := onFinish(tx, id); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -321,37 +307,47 @@ type Filter struct {
 	Limit   int
 }
 
-func (s *Store) List(filter Filter) ([]build.Run, error) {
-	query := `SELECT ` + columns + ` FROM builds WHERE 1 = 1`
+// Filter predicates match builds columns; local_routes shares only started_ns and project.
+func (f Filter) where() (string, []any, error) {
+	query := " WHERE 1=1"
 	var args []any
-	if !filter.Since.IsZero() {
-		query += ` AND started_ns >= ?`
-		args = append(args, filter.Since.UnixNano())
+	if !f.Since.IsZero() {
+		query += " AND started_ns>=?"
+		args = append(args, f.Since.UnixNano())
 	}
-	if filter.Project != "" {
-		query += ` AND project = ?`
-		args = append(args, filter.Project)
+	if f.Project != "" {
+		query += " AND project=?"
+		args = append(args, f.Project)
 	}
-	if filter.Builder != "" {
-		query += ` AND builder = ?`
-		args = append(args, filter.Builder)
+	if f.Builder != "" {
+		query += " AND builder=?"
+		args = append(args, f.Builder)
 	}
-	if len(filter.Argv) > 0 {
-		argv, err := json.Marshal(filter.Argv)
+	if len(f.Argv) > 0 {
+		argv, err := json.Marshal(f.Argv)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
-		query += ` AND argv = ?`
+		query += " AND argv=?"
 		args = append(args, string(argv))
 	}
-	rows, err := s.db.Query(query+` ORDER BY id DESC LIMIT ?`, append(args, filter.Limit)...)
+	return query, args, nil
+}
+
+func (s *Store) List(filter Filter) ([]build.Run, error) {
+	predicate, args, err := filter.where()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT `+columns+` FROM builds`+predicate+
+		` ORDER BY id DESC LIMIT ?`, append(args, filter.Limit)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var runs []build.Run
 	for rows.Next() {
-		r, err := scan(rows)
+		r, err := scanBuild(rows, false)
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +357,7 @@ func (s *Store) List(filter Filter) ([]build.Run, error) {
 }
 
 func (s *Store) Get(id int64) (build.Run, error) {
-	r, err := scan(s.db.QueryRow(`SELECT `+columns+` FROM builds WHERE id = ?`, id))
+	r, err := scanBuild(s.db.QueryRow(`SELECT `+columns+` FROM builds WHERE id = ?`, id), false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, fmt.Errorf("build %d not found", id)
 	}
@@ -375,41 +371,16 @@ func (s *Store) Get(id int64) (build.Run, error) {
 		}
 	}
 	if err == nil {
-		var data []byte
-		err = s.db.QueryRow(`SELECT spans FROM build_profiles WHERE build_id=?`, id).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		} else if err == nil {
-			r.Profile = true
-			err = json.Unmarshal(data, &r.Spans)
-		}
+		r.Profile, err = s.optionalJSON(id, `SELECT spans FROM build_profiles WHERE build_id=?`, &r.Spans)
 	}
 	if err == nil {
-		var data []byte
-		err = s.db.QueryRow(`SELECT result FROM shared_results WHERE build_id=?`, id).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		} else if err == nil {
-			err = json.Unmarshal(data, &r.Shared)
-		}
+		_, err = s.optionalJSON(id, `SELECT result FROM shared_results WHERE build_id=?`, &r.Shared)
 	}
 	if err == nil {
-		var attempts []byte
-		err = s.db.QueryRow(`SELECT attempts FROM build_admissions WHERE build_id=?`, id).Scan(&attempts)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		} else if err == nil {
-			err = json.Unmarshal(attempts, &r.Admissions)
-		}
+		_, err = s.optionalJSON(id, `SELECT attempts FROM build_admissions WHERE build_id=?`, &r.Admissions)
 	}
 	if err == nil {
-		var data []byte
-		err = s.db.QueryRow(`SELECT usage FROM build_usage WHERE build_id=?`, id).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		} else if err == nil {
-			err = json.Unmarshal(data, &r.Usage)
-		}
+		_, err = s.optionalJSON(id, `SELECT usage FROM build_usage WHERE build_id=?`, &r.Usage)
 	}
 	if err == nil {
 		// A failed lease can leave no SSH candidate at all. The pressure
@@ -441,8 +412,33 @@ func (s *Store) Get(id int64) (build.Run, error) {
 	return r, err
 }
 
-func scan(row interface{ Scan(...any) error }) (build.Run, error) {
-	return scanBuild(row, false)
+func (s *Store) optionalJSON(id int64, query string, into any) (bool, error) {
+	var data []byte
+	err := s.db.QueryRow(query, id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(data, into)
+}
+
+func scanDurations(ctx context.Context, db *sql.DB, query string, args ...any) ([]time.Duration, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var samples []time.Duration
+	for rows.Next() {
+		var d time.Duration
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		samples = append(samples, d)
+	}
+	return samples, rows.Err()
 }
 
 func scanBuild(row interface{ Scan(...any) error }, exporting bool) (build.Run, error) {

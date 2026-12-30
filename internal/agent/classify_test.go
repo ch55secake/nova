@@ -14,7 +14,8 @@ func TestBuildCommands(t *testing.T) {
 	}{
 		{Decision{Remote: true, Compact: true}, []string{
 			"cargo +stable test -- two-words", "nix develop .#ci -c make check",
-			"make -j4 build", "cargo nextest run", "nix develop -c cargo clippy --all-targets -- -D warnings",
+			"make -j4 build", "make -l 4 build", "gmake --load-average 2.5 check",
+			"cargo nextest run", "nix develop -c cargo clippy --all-targets -- -D warnings",
 		}},
 		{Decision{Remote: true}, []string{
 			"make -j4 test-race", "go -C src vet ./...", "cargo test --message-format=json",
@@ -25,10 +26,11 @@ func TestBuildCommands(t *testing.T) {
 			"swift test", "xcodebuild -scheme MyApp build", "cmake --build .", "ctest",
 			"python3 -m unittest", "ruff format --check", "pnpm --filter web run build",
 			"npx tsc --noEmit", "nix shell nixpkgs#go --command go test ./...",
-			"just build-cli", "task check_all", "ninja", "golangci-lint run",
+			"just build-cli", "task check_all", "ninja", "ninja -v build", "jest --watchAll=false", "golangci-lint run",
 		}},
 		{Decision{Remote: true, Artifact: "main"}, []string{"rustc src/main.rs", "nix develop -c rustc --edition=2024 main.rs"}},
 		{Decision{}, []string{
+			"just -l", "make -v", "ninja -t commands", "jest --watchAll", "jest --watch=true",
 			"rustc -vV", "rustc --print sysroot", "rustc -o /tmp/demo main.rs", "rustc -",
 			"rustc -o ../unsafe main.rs", "rustc main.rs -o .git/index", "rustc --out-dir target main.rs",
 			"make dev", "make cli-run", "cargo run --bin demo", "nix flake check --no-build",
@@ -40,13 +42,19 @@ func TestBuildCommands(t *testing.T) {
 		}},
 	} {
 		for _, command := range group.commands {
-			if got := Classify(strings.Fields(command)); got != group.want {
+			if got, _ := classify(strings.Fields(command)); got != group.want {
 				t.Errorf("%s: got %+v, want %+v", command, got, group.want)
 			}
 		}
 	}
-	t.Setenv("CARGO_CRATE_NAME", "demo")
-	if Classify([]string{"rustc", "--crate-name", "demo", "src/lib.rs"}).Remote {
-		t.Fatal("intercepted Cargo compiler child")
+	if got, _ := classify([]string{"rustc", "--edition", "2024", "dir with spaces/main.rs"}); !got.Remote || got.Artifact != "main" {
+		t.Fatalf("rustc output: %+v", got)
+	}
+	for _, key := range []string{"CARGO_CRATE_NAME", "CARGO_PKG_NAME"} {
+		t.Setenv(key, "demo")
+		if got, _ := classify([]string{"rustc", "--crate-name", "demo", "src/lib.rs"}); got.Remote {
+			t.Errorf("intercepted Cargo compiler child with %s", key)
+		}
+		t.Setenv(key, "")
 	}
 }

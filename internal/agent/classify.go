@@ -19,11 +19,6 @@ type Decision struct {
 	Artifact string
 }
 
-func Classify(argv []string) Decision {
-	d, _ := classify(argv)
-	return d
-}
-
 // Only include recognized tool names and fixed reasons in the explanation.
 // Never echo arbitrary command arguments, assignments or script contents.
 type matchResult struct {
@@ -76,12 +71,16 @@ func task(name string) bool {
 
 func localOption(tool, arg string) bool {
 	flag, _, _ := strings.Cut(arg, "=")
+	if tool == "jest" && oneOf(arg, "--watch=false --watchAll=false") {
+		return false
+	}
 	if oneOf(flag, "-h --help --version --dry-run --fix --write --watch --watchAll --open --interactive --edit --update-snapshots --updateSnapshot") {
 		return true
 	}
 	switch tool {
 	case "make", "gmake", "just", "task", "ninja":
-		return oneOf(flag, "-n --list --summary --show -V -v -p -q --question --print-data-base -l --list-all --dump -t")
+		return flag == "-v" && tool != "ninja" || flag == "-l" && oneOf(tool, "just task") ||
+			oneOf(flag, "-n --list --summary --show -V -p -q --question --print-data-base --list-all --dump -t")
 	case "ctest":
 		return flag == "-N"
 	case "tsc", "eslint", "npm", "yarn", "pnpm", "bun":
@@ -111,6 +110,13 @@ func actionArgs(tool string, args []string) []string {
 				if _, err := strconv.Atoi(args[1]); err == nil {
 					args = args[1:]
 				}
+			}
+		case oneOf(tool, "make gmake") && oneOf(arg, "-l --load-average --max-load"), tool == "ninja" && arg == "-l":
+			if len(args) == 1 {
+				return nil
+			}
+			if _, err := strconv.ParseFloat(args[1], 64); err == nil {
+				args = args[1:]
 			}
 		case oneOf(arg, "-C --directory -f --file --justfile --config --color --manifest-path --workspace --prefix -F --filter --cwd --project --package-path --with --python --group --package") ||
 			arg == "-w" && oneOf(tool, "npm yarn just"):
@@ -268,11 +274,14 @@ func (d *Decision) rustc(args []string) bool {
 		switch {
 		case oneOf(flag, "- -V -vV --print --explain --out-dir"), filepath.IsAbs(arg):
 			return false
-		case arg == "-o":
+		case arg == "-o", arg == "--edition":
 			if len(args) == 0 {
 				return false
 			}
-			output, args = args[0], args[1:]
+			if arg == "-o" {
+				output = args[0]
+			}
+			args = args[1:]
 		case strings.HasPrefix(arg, "-o"):
 			output = arg[2:]
 		case strings.HasPrefix(arg, "+"), flag == "--edition", oneOf(arg, "--test -O -g"):

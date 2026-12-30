@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ch55secake/nova/internal/config"
-	"github.com/ch55secake/nova/internal/history"
 	"github.com/ch55secake/nova/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -30,11 +29,7 @@ func TestAdaptiveCheck(t *testing.T) {
 		}
 		return ch
 	}
-	store, err := history.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	for i := range 6 {
 		ch := pick()
 		if ch.serial != (i%2 == 0) {
@@ -63,16 +58,18 @@ func TestAdaptiveCheck(t *testing.T) {
 		t.Fatal("ignored successful explicit split")
 	}
 	g.Tasks[0].Argv[1] = "lint"
-	if !pick().serial || !chooseSerial(time.Second, 950*time.Millisecond, 4, 5) {
-		t.Fatal("stale plan or insufficient improvement")
+	if !pick().serial {
+		t.Fatal("reused timings from a different plan")
+	}
+	if !chooseSerial(time.Second, 900*time.Millisecond, 4, 5) || chooseSerial(time.Second, 899*time.Millisecond, 4, 5) {
+		t.Fatal("parallel runs must save more than 100ms on a 1s check")
 	}
 }
 
 func benchmarkBuilder(b *testing.B) string {
 	b.Helper()
-	dir := b.TempDir()
+	dir, _ := testHome(b)
 	b.Chdir(b.TempDir())
-	b.Setenv("HOME", dir)
 	b.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	write := func(path, data string) {
 		if err := os.WriteFile(path, []byte(data), 0700); err != nil {

@@ -8,12 +8,7 @@ import (
 )
 
 func TestPressureHistory(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := openTempStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 16, 23, 59, 59, 0, time.UTC)
 	enqueue := func(fleet string) (Pressure, *build.Run) {

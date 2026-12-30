@@ -36,7 +36,7 @@ func (l lease) pool(h hooks) pool {
 	return pool{lease: l, hooks: h, dir: filepath.Join(h.home, ".nova", "providers", l.provider)}
 }
 
-func (p pool) locked(ctx context.Context, fn func(sessionState) error) error {
+func (p *pool) locked(ctx context.Context, fn func(sessionState) error) error {
 	if err := os.MkdirAll(p.dir, 0700); err != nil {
 		return err
 	}
@@ -61,6 +61,14 @@ func (p pool) locked(ctx context.Context, fn func(sessionState) error) error {
 			return ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+	// Login may have migrated the hooks while this command waited for the gate.
+	if p.provider == "boat" && p.BoatClientID == "" {
+		h, err := p.lease.hooks(p.diag)
+		if err != nil {
+			return err
+		}
+		p.hooks = h
 	}
 	var state sessionState
 	data, err := os.ReadFile(filepath.Join(p.dir, "session.json"))

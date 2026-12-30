@@ -75,6 +75,20 @@ func BenchmarkGitInventory(b *testing.B) {
 	}
 }
 
+func TestRefuseUnmarkedHome(t *testing.T) {
+	home := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{home, alias} {
+		t.Setenv("HOME", path)
+		if _, err := Inspect(home); err == nil || !strings.Contains(err.Error(), "select a project directory") {
+			t.Fatalf("HOME=%s: %v", path, err)
+		}
+	}
+}
+
 func TestPlainProject(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"app/main", ".env", "target/cache", "app/node_modules/package", "debug.log", "nova.toml"} {
