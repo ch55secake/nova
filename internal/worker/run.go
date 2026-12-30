@@ -266,10 +266,15 @@ func synchronize(ctx context.Context, home, root string, src workspace.Manifest,
 		return nil
 	case <-synced:
 	}
-	if src.Git && !ready.GraphHit {
-		if err := setHead(ctx, base, src.Head, src.Index); err != nil {
-			return fmt.Errorf("set workspace revision: %w", err)
+	if !ready.GraphHit {
+		if src.Git {
+			if err := setHead(ctx, base, src.Head, src.Index); err != nil {
+				return fmt.Errorf("set workspace revision: %w", err)
+			}
 		}
+		// Eviction uses the last sync even when only file contents changed.
+		now := time.Now()
+		_ = os.Chtimes(filepath.Join(filepath.Dir(base), "files.json"), now, now)
 	}
 	if g := src.Graph; g != nil {
 		if !ready.GraphHit {
@@ -391,7 +396,10 @@ func runAction(ctx context.Context, cmd *exec.Cmd, root string, req Request, sen
 	}
 	if cache != nil && ctx.Err() == nil {
 		if err := cache.save(); err != nil {
-			return fmt.Errorf("save artifact: %w", err)
+			message := fmt.Sprintf("nova: could not cache artifact: %v\n", err)
+			if err := send(Event{Type: "diagnostic", Data: []byte(message)}); err != nil {
+				return err
+			}
 		}
 	}
 	return holdOutputs(ctx, send, result)

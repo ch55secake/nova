@@ -13,13 +13,24 @@ import (
 	"github.com/ch55secake/nova/internal/build"
 )
 
-func TestLightHint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+func openStore(t testing.TB) *Store {
+	t.Helper()
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close() }()
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func openTempStore(t testing.TB) *Store {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	return openStore(t)
+}
+
+func TestLightHint(t *testing.T) {
+	s := openTempStore(t)
 	now := time.Now()
 	r := build.Run{Root: "root", Dir: ".", Workspace: "primary", Builder: "host", Argv: []string{"fmt", "--check"}, Status: "succeeded",
 		Hint: build.WorkspaceHint{Tools: "tools", Generation: "gen"}, Usage: &build.Usage{Wall: time.Second, CPU: time.Second / 2, MaxRSS: 32 << 20}}
@@ -80,11 +91,7 @@ func TestConcurrentBuilds(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	store, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openStore(t)
 	runs, err := store.List(Filter{Limit: 20})
 	if err != nil || len(runs) != clients {
 		t.Fatalf("got %d builds: %v", len(runs), err)
@@ -105,12 +112,7 @@ func TestConcurrentBuilds(t *testing.T) {
 }
 
 func TestRecoverInterrupted(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	first, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = first.Close() }()
+	first := openTempStore(t)
 	active := build.Run{Started: time.Now(), Status: build.Running}
 	stale := build.Run{Started: time.Now(), Status: build.Syncing}
 	for _, r := range []*build.Run{&active, &stale} {
@@ -125,11 +127,7 @@ func TestRecoverInterrupted(t *testing.T) {
 	if _, err := first.db.Exec("UPDATE builds SET pid = ? WHERE id = ?", exited.Process.Pid, stale.ID); err != nil {
 		t.Fatal(err)
 	}
-	second, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = second.Close() }()
+	second := openStore(t)
 	if got, err := second.Get(active.ID); err != nil || got.Status != build.Running || got.Total <= 0 {
 		t.Fatalf("active: %+v, %v", got, err)
 	}

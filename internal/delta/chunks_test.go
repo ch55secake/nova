@@ -15,18 +15,29 @@ func TestRejectInvalidIndex(t *testing.T) {
 	if _, err := ReadIndex(&wire, MinFile); err == nil {
 		t.Fatal("accepted unbounded chunk count")
 	}
-	chunks := make([]Chunk, MinFile/MaxChunk)
+	chunks := make([]Chunk, MinFile/MaxChunk+1)
 	for i := range chunks {
 		chunks[i].Size = MaxChunk
 	}
-	for _, size := range []uint32{0, MaxChunk - 1, MaxChunk + 1} {
-		chunks[len(chunks)-1].Size = size
+	for _, tc := range []struct {
+		prev, last uint32
+		size       int64
+		valid      bool
+	}{
+		{MaxChunk - 1, 1, MinFile, true},
+		{1, MaxChunk - 1, MinFile, false}, // only the tail can be short
+		{MaxChunk, 0, MinFile, false},
+		{MaxChunk - 1, MaxChunk + 1, MinFile + MaxChunk, false},
+		{MaxChunk, MaxChunk - 1, MinFile + MaxChunk, false}, // wrong total
+	} {
+		chunks[len(chunks)-2].Size = tc.prev
+		chunks[len(chunks)-1].Size = tc.last
 		wire.Reset()
 		if err := WriteIndex(&wire, chunks); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadIndex(&wire, MinFile); err == nil {
-			t.Errorf("accepted invalid final chunk size %d", size)
+		if _, err := ReadIndex(&wire, tc.size); (err == nil) != tc.valid {
+			t.Errorf("last sizes %d, %d for %d bytes: %v", tc.prev, tc.last, tc.size, err)
 		}
 	}
 }
