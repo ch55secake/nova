@@ -36,6 +36,13 @@ jobs:
       tag: ${{ steps.package.outputs.tag }}
       artifact: ${{ steps.package.outputs.artifact }}
     steps:
+      - &goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+        id: goreleaser
+        background: true
+        with:
+          version: v2.20.6
+          install-only: true
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,11 +53,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bash .github/scripts/install-conflux.sh
-      - &goreleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
-        with:
-          version: v2.20.6
-          install-only: true
+      - wait: goreleaser
       - &source-check
         name: check-source-tag
         id: source
@@ -92,6 +95,8 @@ jobs:
             release.json
             dist/
           if-no-files-found: error
+          # The four tarballs are already gzip-compressed.
+          compression-level: 0
 
   package-pr:
     if: github.event_name == 'pull_request'
@@ -99,10 +104,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *goreleaser
       - *checkout
       - *setup-go
       - run: bash .github/scripts/install-conflux.sh
-      - *goreleaser
+      - wait: goreleaser
       - name: rehearse-pr-merge
         run: git switch -C main "$GITHUB_SHA"
       - *source-check
@@ -123,10 +129,11 @@ jobs:
       CONFLUX_RESONANCE_PROJECT: nova
     steps:
       - *checkout
-      - run: bash .github/scripts/install-conflux.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ needs.package.outputs.artifact }}
+      - parallel:
+          - run: bash .github/scripts/install-conflux.sh
+          - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+            with:
+              name: ${{ needs.package.outputs.artifact }}
       - name: publish-verified-handoff
         env:
           GH_TOKEN: ${{ github.token }}
