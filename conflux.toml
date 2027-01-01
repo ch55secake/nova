@@ -6,7 +6,7 @@ checksums = "checksums.txt"
 targets = ["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"]
 
 [release]
-build = ["make", "workers"]
+build = ["make", "-j2", "workers"]
 package = ["conflux", "package", "go", "--binary", "nova", "--main", "./cmd/nova"]
 verify = ["bash", ".github/scripts/verify-release.sh"]
 
