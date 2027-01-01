@@ -17,7 +17,7 @@ type rustPolicy struct {
 
 func rustFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
-	cmd.Flags().Bool("cargo-seed", false, "seed a fresh Cargo target from an idle linked worktree using copy-on-write")
+	cmd.Flags().Bool("cargo-seed", false, "seed a new Cargo target from an idle linked worktree")
 }
 
 func (opts runOptions) rustCache(cmd *cobra.Command, p *workspace.Project, argv []string) rustPolicy {

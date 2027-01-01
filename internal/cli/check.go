@@ -60,9 +60,10 @@ func planCheck(cmd *cobra.Command, p *workspace.Project, g *graphPlan, resolve r
 			if e1 == nil && e2 == nil && e3 == nil {
 				pick.serial = cooling || chooseSerial(s, p, ns, np)
 				if show, _ := cmd.Flags().GetBool("timings"); show {
-					cmd.PrintErrf("check history: serial %s (n=%d), parallel %s (n=%d)\n", duration(s), ns, duration(p), np)
+					diag := displayFor(cmd.ErrOrStderr())
+					diag.message("check history: serial %s (n=%d), parallel %s (n=%d)", duration(s), ns, duration(p), np)
 					if cooling {
-						cmd.PrintErrln("check: using serial after a recent parallel failure")
+						diag.message("using serial checks after a recent parallel failure")
 					}
 				}
 			}
@@ -78,7 +79,7 @@ func (p checkChoice) finish(cmd *cobra.Command, err error) {
 		if p.serial {
 			mode = "serial"
 		}
-		cmd.PrintErrf("check: %s, elapsed %s\n", mode, duration(elapsed))
+		displayFor(cmd.ErrOrStderr()).message("%s check took %s", mode, duration(elapsed))
 	}
 	if cmd.Context().Err() != nil || p.key == "" {
 		return

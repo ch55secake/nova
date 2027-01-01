@@ -301,14 +301,14 @@ func (opts runOptions) observe(cmd *cobra.Command, run *build.Run, execute func(
 		historyErr = finishHistory(store, run)
 	}
 	if historyErr != nil {
-		cmd.PrintErrf("nova: record build history: %v\n", historyErr)
+		displayFor(cmd.ErrOrStderr()).message("record build history: %v", historyErr)
 	}
 	if logs != nil {
 		if logErr := compactResult(cmd, run, logs); logErr != nil {
 			if err == nil {
 				return logErr
 			}
-			cmd.PrintErrf("nova: %v\n", logErr)
+			displayFor(cmd.ErrOrStderr()).message("%v", logErr)
 		}
 	}
 	if events != nil {

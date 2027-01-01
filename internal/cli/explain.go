@@ -20,9 +20,10 @@ import (
 
 func explainCommand(resolve resolver, c *config.Config, opts *runOptions) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "explain [flags] -- command [args...]",
-		Short: "Explain agent routing or an explicit run without contacting builders",
-		Args:  cobra.MinimumNArgs(1),
+		Use:     "explain [flags] -- command [args...]",
+		Short:   "Explain agent routing or an explicit run without contacting builders",
+		Args:    commandArgs,
+		Example: "  nova explain -- cargo test\n  nova explain --run -- make build",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return explain(cmd, args, resolve, *c, *opts)
 		},
@@ -50,7 +51,7 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	if err != nil {
 		return err
 	}
-	d.field("Worktree", displayArg(plan.Root))
+	d.field("Worktree", d.localPath(plan.Root))
 	d.field("Opt-in", plan.Source)
 	switch {
 	case explicit:
@@ -80,7 +81,7 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 		return err
 	}
 	if project.Root != plan.Root {
-		d.field("Project", displayArg(project.Root))
+		d.field("Project", d.localPath(project.Root))
 	}
 	outputs, req, err := opts.workload(project, args)
 	if err != nil {
@@ -109,16 +110,18 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 	if rust.seed {
 		d.field("Cargo seed", "copy-on-write requested for a new target on a compatible builder")
 	}
+	d.section("Builder requirements")
 	d.field("Platform", cmp.Or(req.Platform, "any supported"))
 	d.field("Required tools", cmp.Or(strings.Join(req.Tools, ", "), "none configured"))
 	if len(c.Policy.Excluded) > 0 {
 		d.field("Policy excludes", commandLine(c.Policy.Excluded))
 	}
+	d.section("Builder selection")
 	if cmd.Flags().Changed("provision") {
 		name, _ := cmd.Flags().GetString("provision")
 		p, ok := c.Policy.Providers[name]
 		if !ok {
-			return fmt.Errorf("unknown provider; configure it in policy.toml")
+			return fmt.Errorf("unknown provider %q; configure it in policy.toml", name)
 		}
 		d.field("Provider", name)
 		if p.IdleTimeout != "" {
@@ -181,7 +184,7 @@ func explain(cmd *cobra.Command, args []string, resolve resolver, c config.Confi
 			d.field("Not candidates", strings.Join(others, ", "))
 		}
 	}
-	d.field("At runtime", "platform, tools, reachability and free slots are unverified")
+	d.field("Live checks", "platform, tools, reachability and free slots are unverified")
 	return nil
 }
 

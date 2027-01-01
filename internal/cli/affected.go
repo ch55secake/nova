@@ -14,12 +14,13 @@ import (
 func affectedCommand(resolve resolver, c *config.Config) *cobra.Command {
 	var base string
 	var plan, full, compact, timings bool
-	cmd := &cobra.Command{Use: "affected [flags] -- test-command [args...]", Short: "Run tests affected by working-tree changes", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "affected [flags] -- test-command [args...]", Short: "Run tests affected by working-tree changes", Args: commandArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		diag := displayFor(cmd.ErrOrStderr())
 		started := time.Now()
 		var selection time.Duration
 		if timings {
 			defer func() {
-				cmd.PrintErrf("affected: selection %s, total %s\n", duration(selection), duration(time.Since(started)))
+				diag.message("test selection %s, total %s", duration(selection), duration(time.Since(started)))
 			}()
 		}
 		fallback := func(reason string) error {
@@ -30,11 +31,10 @@ func affectedCommand(resolve resolver, c *config.Config) *cobra.Command {
 				return err
 			}
 			if plan {
-				cmd.Printf("full suite (%s): %s\n", reason, commandLine(args))
-				return nil
+				return output(cmd).line("full suite (" + reason + "): " + commandLine(args))
 			}
 			if !full {
-				cmd.PrintErrf("nova: %s; running full suite\n", reason)
+				diag.message("%s; running full suite", reason)
 			}
 			selected, _ := cmd.Flags().GetString("builder")
 			return (runOptions{compact: compact}).dispatch(cmd, args, resolve, c, selected, "")
@@ -103,18 +103,18 @@ func affectedCommand(resolve resolver, c *config.Config) *cobra.Command {
 		}
 		selection = time.Since(started)
 		if plan {
-			cmd.Printf("affected (changed files: %d): %s\n", len(changed), commandLine(selected))
-			return nil
+			return output(cmd).line("affected (" + count(int64(len(changed)), "changed file") + "): " + commandLine(selected))
 		}
 		// Build tags and toolchain affect the selection. Use the builder
 		// that supplied the inventory, even if it was the fallback.
 		b = c.Builders[probe.Builder]
 		b.Fallback = ""
-		cmd.PrintErrf("nova: affected tests: %s\n", commandLine(selected))
+		diag.message("affected tests: %s", commandLine(selected))
 		opts := runOptions{compact: compact, snapshot: p, noArtifacts: true, platform: probe.Platform}
 		return opts.runCommand(cmd, probe.Builder, b, config.Builder{}, selected)
 	}}
-	cmd.Flags().StringVar(&base, "base", "HEAD", "Git commit to compare with the frozen working tree")
+	cmd.Example = "  nova affected --plan -- go test ./..."
+	cmd.Flags().StringVar(&base, "base", "HEAD", "compare the frozen working tree with Git revision `REV`")
 	cmd.Flags().BoolVar(&plan, "plan", false, "preview the selection without running tests")
 	cmd.Flags().BoolVar(&full, "full", false, "run the original suite without selection")
 	cmd.Flags().BoolVar(&compact, "compact", false, "summarize output and save full streams in history")

@@ -3,11 +3,31 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/config"
+	"github.com/spf13/cobra"
 )
+
+func TestBatchDiagnosticsPreserveExit(t *testing.T) {
+	var stdout, stderr strings.Builder
+	cmd := &cobra.Command{Use: "shard"}
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	g := &graphPlan{Tasks: []graphTask{{ID: "api"}, {ID: "db"}}}
+	results := []shardResult{
+		{run: build.Run{Status: "failed", Builder: "linux", ID: 42}, err: ExitCode(17)},
+		{run: build.Run{Status: "failed", Builder: "mac"}, err: errors.New("SSH unavailable")},
+	}
+	code, err := ExitStatus(t.Context(), reportResults(cmd, g, results))
+	if code != 17 || err != nil || stdout.Len() != 0 ||
+		!strings.Contains(stderr.String(), "shard 1 (api): failed on linux (#42), exit 17") ||
+		!strings.Contains(stderr.String(), "shard 2 (db): failed on mac: SSH unavailable") {
+		t.Fatalf("exit %d, %v; stdout %q, stderr %q", code, err, stdout.String(), stderr.String())
+	}
+}
 
 func TestShardFallbackStaysWithinPlan(t *testing.T) {
 	a := shardHost{name: "a", slots: 1, builder: config.Builder{Fallback: "b"}}

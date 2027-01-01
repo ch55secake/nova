@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -167,8 +168,9 @@ func (d decision) observeCapacity(cmd *cobra.Command, p *workspace.Project, poli
 	if cmd.Flags().Changed("builder") || overflowReason(a, p, p.Requirements, nil) != "" {
 		return
 	}
+	diag := displayFor(cmd.ErrOrStderr())
 	if d.predicted.wall == 0 {
-		cmd.PrintErrln("capacity: observe only; no complete schedule estimate, keeping pressure policy")
+		diag.message("capacity preview: incomplete estimate; keeping the queue pressure policy")
 		return
 	}
 	store, err := history.Open()
@@ -181,7 +183,7 @@ func (d decision) observeCapacity(cmd *cobra.Command, p *workspace.Project, poli
 	if err != nil || ctx.Err() != nil {
 		return
 	}
-	cmd.PrintErrf("capacity: observe only; starts today %d/%d, predictive starts 0", starts, a.Daily)
+	diag.message("capacity preview only: %d/%d starts today, no predictive starts", starts, a.Daily)
 	source := "measured"
 	if cmd.Flags().Changed("capacity-start") {
 		boot, _ = cmd.Flags().GetDuration("capacity-start")
@@ -189,9 +191,9 @@ func (d decision) observeCapacity(cmd *cobra.Command, p *workspace.Project, poli
 	}
 	switch {
 	case starts >= a.Daily:
-		cmd.PrintErrln("; daily budget exhausted")
+		diag.field("Capacity", "daily budget exhausted")
 	case boot <= 0:
-		cmd.PrintErrln("; insufficient startup history, keeping pressure policy")
+		diag.field("Capacity", "insufficient startup history; keeping the queue pressure policy")
 	default:
 		d.capacity(cost, a.Platform).reportCapacity(cmd, a, source, boot)
 	}
@@ -201,21 +203,22 @@ func (m capacityModel) reportCapacity(cmd *cobra.Command, a config.Autoscaling, 
 	ctx := cmd.Context()
 	now := m.simulate(ctx, boot)
 	at := m.threshold(a, boot)
-	cmd.PrintErrf("; %d ready, %d blocked, %d eligible waits; %s startup %s",
-		m.runnable, len(m.cost)-m.runnable, len(m.waiting), source, duration(boot))
+	diag := displayFor(cmd.ErrOrStderr())
+	diag.field("Work", fmt.Sprintf("%d ready, %d blocked, %d eligible waits", m.runnable, len(m.cost)-m.runnable, len(m.waiting)))
+	diag.field("VM startup", duration(boot)+" ("+source+")")
 	if live, err := history.Observations(history.Filter{Limit: 1024}, true); err == nil {
 		free, total := m.availability(live)
-		cmd.PrintErrf("; %d/%d slots appear free", free, total)
+		diag.field("Availability", fmt.Sprintf("%d/%d slots appear free", free, total))
 	}
-	cmd.PrintErrln()
-	cmd.PrintErrf("  platform proxy: permanent %s, extra lane %s (%d items, cold %s, transfer %s, idle %s)",
-		duration(m.predicted.wall), duration(now.wall), now.items, duration(now.cold), duration(now.transfer), duration(now.idle))
+	diag.field("Estimated time", fmt.Sprintf("%s on permanent builders, %s with an extra slot; potential saving %s",
+		duration(m.predicted.wall), duration(now.wall), duration(max(0, m.predicted.wall-now.wall))))
+	diag.field("Extra slot", fmt.Sprintf("%s, cold %s, transfer %s, idle %s",
+		count(int64(now.items), "item"), duration(now.cold), duration(now.transfer), duration(now.idle)))
+	pressure := "threshold not reached"
 	if at < m.predicted.wall && boot < m.predicted.wall-at {
-		cmd.PrintErrf("; pressure at %s → %s", duration(at), duration(m.simulate(ctx, at+boot).wall))
+		pressure = fmt.Sprintf("threshold at %s, estimated finish at %s", duration(at), duration(m.simulate(ctx, at+boot).wall))
 	} else if at < m.predicted.wall {
-		cmd.PrintErrf("; pressure at %s, arrives too late", duration(at))
-	} else {
-		cmd.PrintErr("; pressure not reached")
+		pressure = "threshold at " + duration(at) + "; extra slot arrives too late"
 	}
-	cmd.PrintErrf("; potential saving %s\n", duration(max(0, m.predicted.wall-now.wall)))
+	diag.field("Queue pressure", pressure)
 }

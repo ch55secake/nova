@@ -411,7 +411,7 @@ func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send fu
 		var err error
 		profile, err = os.CreateTemp("", "nova-profile-*")
 		if err != nil {
-			if err := send(Event{Type: "diagnostic", Data: []byte("nova: cannot create timing file; using opaque execution\n")}); err != nil {
+			if err := send(Event{Type: "diagnostic", Data: fmt.Appendf(nil, "nova: cannot create timing file; continuing without a profile: %v\n", err)}); err != nil {
 				return err
 			}
 		} else {
@@ -426,7 +426,11 @@ func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send fu
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			code = 127
 		}
-		message := fmt.Sprintf("nova: start command: %v\n", err)
+		message := fmt.Sprintf("nova: cannot start command on builder: %v", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			message += "\nCheck the builder's PATH or run nova --help for Nova commands."
+		}
+		message += "\n"
 		if err := send(Event{Type: "diagnostic", Data: []byte(message)}); err != nil {
 			return err
 		}
@@ -450,7 +454,7 @@ func runProcess(ctx context.Context, cmd *exec.Cmd, profileEnabled bool, send fu
 	if profile != nil {
 		spans, profileErr := readProfile(profile, result.Execution)
 		if profileErr != nil {
-			if err := send(Event{Type: "diagnostic", Data: []byte("nova: invalid timing file; using opaque execution\n")}); err != nil {
+			if err := send(Event{Type: "diagnostic", Data: []byte("nova: invalid timing file; continuing without a profile\n")}); err != nil {
 				return err
 			}
 		} else {

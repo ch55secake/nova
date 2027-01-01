@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,7 +66,7 @@ func shardHosts(cmd *cobra.Command, resolve resolver, c *config.Config, requirem
 	wg.Wait()
 	hosts := availableShardHosts(candidates)
 	if len(hosts) == 0 {
-		return nil, fmt.Errorf("no compatible builder for %v", requirements.Tools)
+		return nil, fmt.Errorf("no compatible builder for %s; check remote tools with nova doctor", strings.Join(requirements.Tools, ", "))
 	}
 	return hosts, nil
 }
@@ -134,7 +136,10 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 	var shards, requires []string
 	var discover, plan bool
 	var platform string
-	cmd := &cobra.Command{Use: "shard (--discover | --shard VALUE ...) -- command [args...]", Short: "Run independent test shards across compatible builders", Args: cobra.MinimumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "shard [flags] (--discover | --shard VALUE ...) -- command args...", Short: "Run independent test shards across builders", RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) < 2 {
+			return fmt.Errorf("expected a test command and arguments; run nova shard --help")
+		}
 		if discover && len(shards) > 0 {
 			return fmt.Errorf("choose --discover or --shard")
 		}
@@ -172,11 +177,12 @@ func shardCommand(resolve resolver, c *config.Config) *cobra.Command {
 		}
 		return runGroups(cmd, c, p, hosts, groups, plan)
 	}}
+	cmd.Example = "  nova shard --discover --plan -- go test ./...\n  nova shard --shard ./api --shard ./db -- go test '{}'"
 	cmd.Flags().BoolVar(&discover, "discover", false, "discover independent test groups on the builder")
 	cmd.Flags().BoolVar(&plan, "plan", false, "show proposed shards without executing tests")
-	cmd.Flags().StringArrayVar(&shards, "shard", nil, "replace {} with this exact argument (repeatable)")
-	cmd.Flags().StringArrayVar(&requires, "requires", nil, "additional required PATH tool (repeatable)")
-	cmd.Flags().StringVar(&platform, "platform", "", "required OS/architecture, e.g. linux/amd64")
+	cmd.Flags().StringArrayVar(&shards, "shard", nil, "replace {} with this exact `VALUE` (repeatable)")
+	cmd.Flags().StringArrayVar(&requires, "requires", nil, "require `TOOL` on the builder's PATH (repeatable)")
+	cmd.Flags().StringVar(&platform, "platform", "", "require `OS/ARCH`, e.g. linux/amd64")
 	balanceFlags(cmd)
 	return cmd
 }
@@ -205,22 +211,40 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 		result.err = opts.runCommand(child, h.name, h.builder, c.Builders[h.builder.Fallback], g.Tasks[i].Argv)
 		return result
 	})
+	return reportResults(cmd, g, results)
+}
+
+// Report in input order, even if builders finished out of order. Leave the
+// first Nova error for main to print; remote exit codes have no such message.
+func reportResults(cmd *cobra.Command, g *graphPlan, results []shardResult) error {
+	d := displayFor(cmd.ErrOrStderr())
 	var failure error
 	for i, r := range results {
-		cmd.PrintErrf("shard %d  %s  %s", i+1, r.run.Status, r.run.Builder)
-		if groups[i].ID != "" {
-			cmd.PrintErrf("  %s", groups[i].ID)
-		}
-		if r.run.ID != 0 {
-			cmd.PrintErrf(" #%d", r.run.ID)
-		}
-		if r.err != nil {
-			cmd.PrintErrf("  %v", r.err)
-			if failure == nil {
-				failure = r.err
+		label := "task " + g.Tasks[i].ID
+		if cmd.Name() == "shard" {
+			label = fmt.Sprintf("shard %d", i+1)
+			if id := g.Tasks[i].ID; id != "" {
+				label += " (" + displayArg(id) + ")"
 			}
 		}
-		cmd.PrintErrln()
+		text := d.status(r.run.Status)
+		if r.run.Builder != "" {
+			text += " on " + r.run.Builder
+		}
+		if r.run.ID != 0 {
+			text += fmt.Sprintf(" (#%d)", r.run.ID)
+		}
+		if r.err != nil {
+			if code, ok := errors.AsType[ExitCode](r.err); ok {
+				text += fmt.Sprintf(", exit %d", code)
+			} else if failure != nil && !errors.Is(r.err, context.Canceled) {
+				text += ": " + r.err.Error()
+			}
+			if failure == nil {
+				failure = fmt.Errorf("%s: %w", label, r.err)
+			}
+		}
+		d.message("%s: %s", label, text)
 	}
 	return failure
 }
@@ -228,23 +252,26 @@ func runGroups(cmd *cobra.Command, c *config.Config, p *workspace.Project, hosts
 func showShardPlan(cmd *cobra.Command, p *workspace.Project, s schedule) error {
 	enabled, _ := cmd.Flags().GetBool("balance")
 	d, cost := s.plan(cmd.Context(), p, enabled)
-	cmd.Printf("schedule: %s\n", d.reason)
+	out := output(cmd)
+	out.field("Schedule", d.reason)
 	for _, i := range d.order {
 		task := s.graph.Tasks[i]
-		cmd.Printf("shard %d", i+1)
+		var builders []string
+		label := fmt.Sprintf("Shard %d", i+1)
 		if task.ID != "" {
-			cmd.Printf(" %s", task.ID)
+			label += " " + displayArg(task.ID)
 		}
 		for _, h := range s.hosts[task.group] {
 			if d.only != "" && d.only != h.name {
 				continue
 			}
-			cmd.Printf(" %s", h.name)
+			candidate := h.name
 			if cost != nil && cost[i][h.name].Samples > 0 {
-				cmd.Printf("~%s", duration(cost[i][h.name].Total))
+				candidate += " (~" + duration(cost[i][h.name].Total) + ")"
 			}
+			builders = append(builders, candidate)
 		}
-		cmd.Println()
+		out.field(label, strings.Join(builders, ", "))
 	}
 	return cmd.Context().Err()
 }

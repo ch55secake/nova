@@ -7,9 +7,9 @@ import (
 )
 
 func integrateCommand() *cobra.Command {
-	group := &cobra.Command{Use: "integrate", Short: "Manage automatic agent command routing"}
+	group := commandGroup("integrate", "Manage shell integration for coding agents")
 	var dir string
-	group.PersistentFlags().StringVar(&dir, "dir", "", "use a dedicated output directory without editing .zshenv")
+	group.PersistentFlags().StringVar(&dir, "dir", "", "use directory `PATH` without editing .zshenv")
 	for _, action := range []struct{ name, help string }{
 		{"agents", "Install Zsh integration for OpenCode, Codex and Antigravity"},
 		{"status", "Inspect the installed agent integration"},
@@ -20,7 +20,7 @@ func integrateCommand() *cobra.Command {
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				message, err := agent.Integrate(cmd.Name(), dir)
 				if err == nil {
-					cmd.Println(message)
+					return output(cmd).line(message)
 				}
 				return err
 			},
@@ -29,8 +29,16 @@ func integrateCommand() *cobra.Command {
 	return group
 }
 
+func (d display) routing(enabled bool, source string) string {
+	state := "disabled"
+	if enabled {
+		state = "enabled"
+	}
+	return d.status(state) + " (" + source + ")"
+}
+
 func routingCommand() *cobra.Command {
-	group := &cobra.Command{Use: "routing", Short: "Manage automatic routing across Git worktrees"}
+	group := commandGroup("routing", "Manage automatic routing across Git worktrees")
 	for _, action := range []struct{ name, help string }{
 		{"enable", "Opt in all worktrees of this repository"},
 		{"disable", "Revoke repository opt-in (root nova.toml still applies)"},
@@ -49,7 +57,7 @@ func routingCommand() *cobra.Command {
 						return err
 					}
 					if !worktree {
-						cmd.Printf("Repository opt-in: %sd\n", action.name)
+						output(cmd).field("Repository opt-in", action.name+"d")
 					}
 				}
 				enabled, source, err := r.Status()
@@ -62,21 +70,23 @@ func routingCommand() *cobra.Command {
 					}
 					return nil
 				}
-				state := "disabled"
-				if enabled {
-					state = "enabled"
+				d := output(cmd)
+				if d.width == 0 {
+					cmd.Printf("%s: %s\n", d.routing(enabled, source), r.Root)
+					return nil
 				}
-				cmd.Printf("%s (%s): %s\n", state, source, r.Root)
+				d.field("Worktree", d.localPath(r.Root))
+				d.field("Routing", d.routing(enabled, source))
 				return nil
 			},
 		}
 		switch action.name {
 		case "status":
-			cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Exit silently with success only when enabled")
+			cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "exit silently with success only when enabled")
 		case "disable":
-			cmd.Flags().BoolVar(&worktree, "worktree", false, "Disable only this worktree, even with nova.toml")
+			cmd.Flags().BoolVar(&worktree, "worktree", false, "disable only this worktree, even with nova.toml")
 		case "enable":
-			cmd.Flags().BoolVar(&worktree, "worktree", false, "Remove this worktree's opt-out and resume inheritance")
+			cmd.Flags().BoolVar(&worktree, "worktree", false, "remove this worktree's opt-out and resume inheritance")
 		}
 		group.AddCommand(cmd)
 	}

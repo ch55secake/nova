@@ -38,11 +38,11 @@ func ValidateRequirements(req workspace.Requirements) error {
 		supported = supported || platform == req.Platform
 	}
 	if !supported {
-		return fmt.Errorf("unsupported required platform; no compatible Nova worker")
+		return fmt.Errorf("unsupported required platform %q; use darwin/arm64 or linux/amd64", req.Platform)
 	}
 	for _, tool := range req.Tools {
 		if !toolName.MatchString(tool) {
-			return fmt.Errorf("expected a PATH executable for each required tool")
+			return fmt.Errorf("invalid required tool %q; specify an executable name on the builder's PATH", tool)
 		}
 	}
 	return nil
@@ -71,7 +71,7 @@ func (s SSH) checkRequirements(ctx context.Context, platform string) error {
 	if len(checks) > 0 {
 		if err := s.Command(ctx, strings.Join(checks, " && ")).Run(); err != nil {
 			s.failure(ctx, "required tools")
-			return fmt.Errorf("%w: check executables %v on %s: %w", errUnavailable, s.Requirements.Tools, s.Host, err)
+			return fmt.Errorf("%w: check %s on %s's PATH: %w", errUnavailable, strings.Join(s.Requirements.Tools, ", "), s.Host, err)
 		}
 	}
 	return nil

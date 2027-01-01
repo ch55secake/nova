@@ -82,9 +82,14 @@ func (p pool) saveLogin(ctx context.Context, tokens boat.Tokens) error {
 }
 
 func providersCommand(c *config.Config) *cobra.Command {
-	group := &cobra.Command{Use: "providers", Aliases: []string{"provider"}, Short: "Manage reusable provider builders"}
+	group := commandGroup("providers", "Manage temporary builders and provider sign-in")
+	group.Aliases = []string{"provider"}
 	for _, action := range []string{"login", "logout"} {
-		group.AddCommand(&cobra.Command{Use: action + " NAME", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		short := "Sign in to a Boat provider in your browser"
+		if action == "logout" {
+			short = "Sign out of a Boat provider"
+		}
+		group.AddCommand(&cobra.Command{Use: action + " NAME", Short: short, Args: oneArg, RunE: func(cmd *cobra.Command, args []string) error {
 			l := lease{policy: c.Policy, provider: args[0]}
 			h, err := l.hooks(cmd.ErrOrStderr())
 			if err != nil {
@@ -116,22 +121,30 @@ func providersCommand(c *config.Config) *cobra.Command {
 				if s.ID != "" {
 					return fmt.Errorf("stop the lease first: nova providers stop %s", l.provider)
 				}
-				return b.Logout(ctx)
+				if err := b.Logout(ctx); err != nil {
+					return err
+				}
+				cmd.Printf("Signed out of %s\n", l.provider)
+				return nil
 			})
 		}})
 	}
 	for _, action := range []string{"status", "stop"} {
-		use, validate := action+" NAME", cobra.ExactArgs(1)
+		use, short, validate := action+" NAME", "Stop an idle builder lease", oneArg
 		if action == "status" {
-			use, validate = "status [NAME]", cobra.MaximumNArgs(1)
+			use, short, validate = "status [NAME]", "Show a provider lease or the autoscaling policy and lease", cobra.MaximumNArgs(1)
 		}
-		group.AddCommand(&cobra.Command{Use: use, Args: validate, RunE: func(cmd *cobra.Command, args []string) error {
+		group.AddCommand(&cobra.Command{Use: use, Short: short, Args: validate, RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				a := c.Policy.Autoscaling
 				if !a.Enabled {
-					return fmt.Errorf("autoscaling disabled; specify a provider name")
+					return fmt.Errorf("autoscaling disabled; run nova providers status NAME to inspect a lease")
 				}
-				cmd.Printf("Autoscaling: %s, %d queued for %s or wait %s, %d starts/day, observe only: %t\n", a.Provider, a.MinQueued, a.Pressure, a.MaxWait, a.Daily, a.Observe)
+				d := output(cmd)
+				d.field("Autoscaling", a.Provider)
+				d.field("Start when", fmt.Sprintf("%d queued for %s or a wait of %s", a.MinQueued, a.Pressure, a.MaxWait))
+				d.field("Starts per day", a.Daily)
+				d.field("Observe only", a.Observe)
 				args = []string{a.Provider}
 			}
 			l := lease{policy: c.Policy, provider: args[0]}

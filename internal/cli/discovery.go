@@ -33,7 +33,7 @@ func discoverShards(cmd *cobra.Command, c *config.Config, p *workspace.Project, 
 		hosts[i].builder.Fallback = ""
 	}
 	fallback := func(reason string) error {
-		cmd.PrintErrf("nova: %s; keeping original invocation\n", reason)
+		displayFor(cmd.ErrOrStderr()).message("%s; keeping the original command", reason)
 		return runGroups(cmd, c, p, hosts[:1], []discovery.Group{{ID: "original", Argv: args}}, plan)
 	}
 	adapter := discovery.Match(args)
@@ -60,7 +60,7 @@ func discoverShards(cmd *cobra.Command, c *config.Config, p *workspace.Project, 
 			return cmd.Context().Err()
 		}
 		if err != nil {
-			return fallback("discovery failed")
+			return fallback("test discovery on " + h.name + " failed: " + err.Error())
 		}
 		if len(found) < 2 || len(found) > discovery.MaxGroups {
 			return fallback("no safe partition")
@@ -74,7 +74,7 @@ func discoverShards(cmd *cobra.Command, c *config.Config, p *workspace.Project, 
 		}
 	}
 	if len(hosts) == 1 && balance {
-		cmd.PrintErrln("nova: candidate groups only; one compatible builder, execution keeps original invocation")
+		displayFor(cmd.ErrOrStderr()).message("only one compatible builder; the test command will run as a single shard")
 	}
 	cmd.PrintErrf("nova: discovered %d groups in %s\n", len(groups), duration(time.Since(start)))
 	return runGroups(cmd, c, p, hosts, groups, plan)

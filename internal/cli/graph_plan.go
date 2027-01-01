@@ -216,12 +216,46 @@ func (g *graphPlan) placement(base workspace.Requirements, neighbors [][]int) er
 	return nil
 }
 
-func (g *graphPlan) explain(out io.Writer) {
-	for _, i := range g.order {
-		t := g.Tasks[i]
-		if len(t.Intermediates) > 0 {
-			_, _ = fmt.Fprintf(out, "  %s builder-local outputs %q\n", t.ID, t.Intermediates)
-		}
-		_, _ = fmt.Fprintf(out, "%s: %s (dir %q, after %v, group %s, portable %t)\n  inputs %q outputs %q platform %q tools %q\n", t.ID, commandLine(t.Argv), t.Dir, t.Depends, g.Tasks[t.group].ID, t.Portable, t.Inputs, t.Outputs, t.Requirements.Platform, t.Requirements.Tools)
+func (g *graphPlan) explain(d display) error {
+	if len(g.Serial) > 0 {
+		d.field("Serial", commandLine(g.Serial))
 	}
+	for pos, i := range g.order {
+		t := g.Tasks[i]
+		if pos > 0 || len(g.Serial) > 0 {
+			if err := d.line(""); err != nil {
+				return err
+			}
+		}
+		if err := d.line(d.heading(t.ID) + ": " + commandLine(t.Argv)); err != nil {
+			return err
+		}
+		if t.Dir != "." {
+			d.field("  Directory", displayArg(t.Dir))
+		}
+		if len(t.Depends) > 0 {
+			d.field("  After", strings.Join(t.Depends, ", "))
+		}
+		d.field("  Builder group", g.Tasks[t.group].ID+" (portable: "+yesNo(t.Portable)+")")
+		if t.Requirements.Platform != "" {
+			d.field("  Platform", t.Requirements.Platform)
+		}
+		for _, list := range []struct {
+			label string
+			items []string
+		}{
+			{"Tools", t.Requirements.Tools},
+			{"Inputs", t.Inputs},
+			{"Outputs", t.Outputs},
+			{"Builder outputs", t.Intermediates},
+		} {
+			if len(list.items) > 0 {
+				d.field("  "+list.label, commandLine(list.items))
+			}
+		}
+		if t.Cache != "" {
+			d.field("  Cache", t.Cache)
+		}
+	}
+	return nil
 }

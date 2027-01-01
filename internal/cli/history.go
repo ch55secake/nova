@@ -15,7 +15,7 @@ import (
 )
 
 func sinceFlag(cmd *cobra.Command, f *history.Filter) {
-	value := cmd.Flags().String("since", "", "include starts since a duration (24h), local date (YYYY-MM-DD) or RFC3339 timestamp")
+	value := cmd.Flags().String("since", "", "include starts since `TIME` (24h, YYYY-MM-DD or RFC3339)")
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
 		if !cmd.Flags().Changed("since") {
 			return nil
@@ -55,7 +55,8 @@ func recentBuilds(filter history.Filter) ([]build.Run, error) {
 func historyCommand(builder *string) *cobra.Command {
 	var filter history.Filter
 	list := &cobra.Command{
-		Use: "history", Short: "List recent local builds", Args: cobra.NoArgs,
+		Use: "history", Short: "List builds recorded on this machine", Args: subcommandArgs,
+		Example: "  nova history --since 24h\n  nova history show 42\n  nova history logs 42",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			filter.Builder = *builder
 			runs, err := recentBuilds(filter)
@@ -84,10 +85,10 @@ func historyCommand(builder *string) *cobra.Command {
 	}
 	sinceFlag(list, &filter)
 	list.AddCommand(exportHistoryCommand())
-	list.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
-	list.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "maximum number of builds to show")
+	list.Flags().StringVar(&filter.Project, "project", "", "filter by project directory `NAME`")
+	list.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "show at most `N` builds")
 	list.AddCommand(&cobra.Command{
-		Use: "logs ID", Short: "Replay full stdout and stderr from a compact build", Args: cobra.ExactArgs(1),
+		Use: "logs ID", Short: "Replay full stdout and stderr from a compact build", Args: oneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil || id < 1 {
@@ -97,7 +98,7 @@ func historyCommand(builder *string) *cobra.Command {
 		},
 	})
 	list.AddCommand(&cobra.Command{
-		Use: "show ID", Short: "Show a build's timings, transfers and result", Args: cobra.ExactArgs(1),
+		Use: "show ID", Short: "Show a build's timings, transfers and result", Args: oneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil || id < 1 {
@@ -110,7 +111,7 @@ func historyCommand(builder *string) *cobra.Command {
 			defer func() { _ = store.Close() }()
 			r, err := store.Get(id)
 			if err != nil {
-				return err
+				return fmt.Errorf("%w; run nova history to list builds", err)
 			}
 			showBuild(cmd, r)
 			return nil
@@ -144,21 +145,38 @@ func (d display) history(runs []build.Run) error {
 		}
 		rows = append(rows, append(row, commandLine(r.Argv)))
 	}
+	// Only the command is a preview. Keep build IDs and results intact.
+	space := d.width
+	for i, title := range header {
+		space -= columnWidth(title, rows, i) + 2
+	}
+	if space >= len("Command") {
+		for _, row := range rows {
+			row[len(header)] = ansi.Truncate(row[len(header)], space, "…")
+		}
+	}
 	return d.table(append(header, "Command"), rows)
 }
 
 func showBuild(cmd *cobra.Command, r build.Run) {
 	d := output(cmd)
 	d.field("Build", d.heading(strconv.FormatInt(r.ID, 10)))
-	d.field("Started", r.Started.Format(time.RFC3339))
 	d.field("Status", d.status(r.Status))
+	if r.FailedPhase != "" {
+		d.field("Failure phase", r.FailedPhase)
+	}
+	if r.ExitCode != nil {
+		d.field("Command exit", *r.ExitCode)
+	}
+	d.field("Command", commandLine(r.Argv))
+	d.field("Started", r.Started.Format(time.RFC3339))
 	if r.Session != "" {
 		d.field("Session", r.Session)
 	}
 	if s := r.Shared; s != nil {
-		d.field("Shared cache", fmt.Sprintf("%s; lookup %s (%d bytes read)", s.Status, duration(s.Lookup), s.Read))
+		d.field("Shared cache", fmt.Sprintf("%s; lookup %s (%s read)", s.Status, duration(s.Lookup), d.size(s.Read)))
 		if s.Publish > 0 {
-			d.field("Cache published", fmt.Sprintf("%t in %s (%d bytes written)", s.Published, duration(s.Publish), s.Written))
+			d.field("Cache published", fmt.Sprintf("%s in %s (%s written)", yesNo(s.Published), duration(s.Publish), d.size(s.Written)))
 		}
 	} else if r.CacheHit != nil {
 		d.field("Artifact cache hit", *r.CacheHit)
@@ -174,25 +192,22 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 		}
 		d.field("Workspace state", state)
 	}
-	if r.FailedPhase != "" {
-		d.field("Failure phase", r.FailedPhase)
-	}
-	if r.ExitCode != nil {
-		d.field("Command exit", *r.ExitCode)
-	}
-	d.field("Command", commandLine(r.Argv))
 	d.section("Environment")
 	d.field("Builder", r.Builder)
 	if r.Platform != "" {
 		d.field("Platform", r.Platform)
 	}
-	d.field("Project", displayArg(r.Root))
+	d.field("Project", d.localPath(r.Root))
 	d.field("Directory", displayArg(r.Dir))
 	if r.Workspace != "" {
 		d.field("Workspace", r.Workspace)
 	}
 	if r.Branch != "" || r.Head != "" {
-		d.field("Git", fmt.Sprintf("%s (dirty: %t)", strings.TrimSpace(r.Branch+" "+r.Head), r.Dirty))
+		state := "clean"
+		if r.Dirty {
+			state = "uncommitted changes"
+		}
+		d.field("Git", fmt.Sprintf("%s (%s)", strings.TrimSpace(r.Branch+" "+r.Head), state))
 	}
 	d.section("Timings")
 	d.field("Total", duration(r.Total))
@@ -223,18 +238,18 @@ func showBuild(cmd *cobra.Command, r build.Run) {
 		if u.Sccache {
 			d.field("sccache", "wrapper configured")
 		}
-		d.field("Process", fmt.Sprintf("%s, CPU %s (%.2f cores), max RSS %.1f MiB, memory pressure %t",
-			duration(u.Wall), duration(u.CPU), float64(u.CPU)/float64(u.Wall), float64(u.MaxRSS)/(1<<20), u.Pressure))
+		d.field("Process", fmt.Sprintf("%s, CPU %s (%.2f cores), max RSS %.1f MiB, memory pressure: %s",
+			duration(u.Wall), duration(u.CPU), float64(u.CPU)/float64(u.Wall), float64(u.MaxRSS)/(1<<20), yesNo(u.Pressure)))
 	}
 	d.field("Retrieval", duration(r.Retrieval))
 	if r.Profile {
 		showProfile(d, r)
 	}
 	d.section("Transfers")
-	d.field("Upload", transferSize(r.Upload))
-	d.field("Download", transferSize(r.Download))
+	d.field("Upload", d.transferSize(r.Upload))
+	d.field("Download", d.transferSize(r.Download))
 	for _, a := range r.Artifacts {
-		d.field("Artifact", fmt.Sprintf("%s (%d bytes)", displayArg(a.Path), a.Size))
+		d.field("Artifact", fmt.Sprintf("%s (%s)", displayArg(a.Path), d.size(a.Size)))
 	}
 }
 
@@ -272,12 +287,8 @@ func showProfile(d display, r build.Run) {
 	}
 }
 
-func transferSize(t build.Transfer) string {
-	unit := "files"
-	if t.Files == 1 {
-		unit = "file"
-	}
-	return fmt.Sprintf("%d %s, %d bytes", t.Files, unit, t.Bytes)
+func (d display) transferSize(t build.Transfer) string {
+	return count(t.Files, "file") + ", " + d.size(t.Bytes)
 }
 
 func duration(d time.Duration) string {

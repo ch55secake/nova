@@ -3,10 +3,42 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ch55secake/nova/internal/build"
+	"github.com/ch55secake/nova/internal/history"
 	"github.com/charmbracelet/x/ansi"
 )
+
+func TestNarrowSessionAndFields(t *testing.T) {
+	active := []history.Observation{{Active: true, Run: build.Run{
+		ID: 1234, Session: "opencode:123456789abc", Status: build.Running, Builder: "linux",
+		Project: strings.Repeat("界", 20), Total: time.Minute,
+	}}}
+	for _, width := range []int{20, 32, 52, 80} {
+		var out strings.Builder
+		d := display{out: &out, width: width, color: true}
+		d.field("Artifact cache hit", true)
+		d.field("Alternate routes", strings.Repeat("長", 28))
+		if err := d.sessions(active, true); err != nil {
+			t.Fatal(err)
+		}
+		text := ansi.Strip(out.String())
+		for _, want := range []string{"#1234", "running", "linux"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("width %d: missing %s in %q", width, want, text)
+			}
+		}
+		if width >= 52 && (!strings.Contains(text, "1m0s") || !strings.Contains(text, "Artifact cache hit  yes")) {
+			t.Errorf("width %d: %q", width, text)
+		}
+		for line := range strings.Lines(text) {
+			if ansi.StringWidth(line) > width {
+				t.Errorf("width %d: overflow %q", width, line)
+			}
+		}
+	}
+}
 
 func TestHistoryPreview(t *testing.T) {
 	runs := []build.Run{

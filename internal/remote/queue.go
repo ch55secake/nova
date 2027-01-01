@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/ch55secake/nova/internal/build"
@@ -65,11 +66,11 @@ func (s *session) readOffer() error {
 		if s.admission != nil {
 			s.admission.Failure = "command lookup"
 		}
-		return fmt.Errorf("%w: %q missing on %s", errUnavailable, s.req.Argv[0], s.Host)
+		return fmt.Errorf("%w: %q missing on %s; check the builder's PATH or run nova --help for Nova commands", errUnavailable, s.req.Argv[0], s.Host)
 	case worker.LowSpace:
 		return fmt.Errorf("%w: %s below %d GiB free after cleanup; check nova storage", errUnavailable, s.Host, s.req.Storage.FreeGiB)
 	case worker.MissingTool:
-		return fmt.Errorf("%w: check executables %v on %s", errUnavailable, s.req.Tools, s.Host)
+		return fmt.Errorf("%w: check %s on %s's PATH", errUnavailable, strings.Join(s.req.Tools, ", "), s.Host)
 	default:
 		return fmt.Errorf("unexpected reservation response from %s: %q", s.Host, s.offer)
 	}
