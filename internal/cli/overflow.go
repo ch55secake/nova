@@ -214,25 +214,32 @@ func scaleStats(cmd *cobra.Command, f history.Filter) error {
 	if len(stats) == 0 {
 		cmd.Println("No matching autoscaling activity.")
 	}
-	for _, v := range stats {
-		cmd.Printf("%s: %d queued, %d pressure, %d max wait, %d short jobs deferred, %d would start\n", v.Provider, v.Waits, v.Pressure, v.MaxWait, v.Deferred, v.Predicted)
-		if v.Shared > 0 {
-			cmd.Printf("  Pressure triggers using other hosts: %d\n", v.Shared)
+	d := output(cmd)
+	for i, v := range stats {
+		if i > 0 {
+			cmd.Println()
 		}
-		cmd.Printf("  %d start attempts, %d overflow builds (%d warm), %d failures, %d limited\n", v.Starts, v.Wins, v.Reused, v.Errors, v.Limited)
+		d.field("Provider", d.heading(v.Provider))
+		d.field("Queue", fmt.Sprintf("%d queued, %d short jobs deferred", v.Waits, v.Deferred))
+		d.field("Triggers", fmt.Sprintf("%d queue pressure, %d maximum wait", v.Pressure, v.MaxWait))
+		if v.Shared > 0 {
+			d.field("Shared pressure", fmt.Sprintf("%d triggers involving other hosts", v.Shared))
+		}
+		d.field("Starts", fmt.Sprintf("%d attempted, %d failed, %d limited, %d simulated", v.Starts, v.Errors, v.Limited, v.Predicted))
+		d.field("Overflow builds", fmt.Sprintf("%d (%d warm)", v.Wins, v.Reused))
 		if v.Provision > 0 {
-			cmd.Printf("  Mean provisioning time: %s\n", duration(v.Provision))
+			d.field("Mean startup", duration(v.Provision))
 		}
 		if v.CloudQueue > 0 {
-			cmd.Printf("  Mean overflow queue: %s\n", duration(v.CloudQueue))
+			d.field("Mean cloud queue", duration(v.CloudQueue))
 		}
 		if v.PermanentQueue > 0 {
-			cmd.Printf("  Mean permanent queue: %s\n", duration(v.PermanentQueue))
+			d.field("Mean permanent queue", duration(v.PermanentQueue))
 		}
 		if v.Forecasts > 0 {
-			cmd.Printf("  %d forecasts, %d predictive starts (%d won)\n", v.Forecasts, v.Early, v.EarlyWins)
+			d.field("Predictive starts", fmt.Sprintf("%d from %d forecasts (%d won)", v.Early, v.Forecasts, v.EarlyWins))
 			if v.Actual > 0 {
-				cmd.Printf("  Mean time to result on selected route: predicted %s, measured %s\n", duration(v.Expected), duration(v.Actual))
+				d.field("Mean result time", fmt.Sprintf("predicted %s, measured %s", duration(v.Expected), duration(v.Actual)))
 			}
 		}
 	}

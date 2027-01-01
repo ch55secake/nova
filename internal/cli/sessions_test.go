@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +11,47 @@ import (
 	"github.com/ch55secake/nova/internal/build"
 	"github.com/ch55secake/nova/internal/history"
 )
+
+func TestStatusSnapshot(t *testing.T) {
+	home, _ := testHome(t)
+	t.Chdir(home)
+	path := filepath.Join(home, "config.toml")
+	out, err := run(path, "status")
+	if err != nil || !strings.Contains(out, "no Git worktree") || !strings.Contains(out, "nova builders add") ||
+		!strings.Contains(out, "Active builds: none") {
+		t.Fatalf("unconfigured: %q, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".nova", "history.db")); !os.IsNotExist(err) {
+		t.Fatalf("status created history: %v", err)
+	}
+	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("nova.toml", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t)
+	for _, name := range []string{"first", "second"} {
+		if _, err := run(path, "builders", "add", name); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(&build.Run{Started: time.Now(), Status: build.Running, Builder: name, Project: "app"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Save(&build.Run{Started: time.Now(), Status: "failed", Builder: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(path, "status")
+	if err != nil || !strings.Contains(out, "Routing: enabled (nova.toml)") || !strings.Contains(out, "first (default), second") ||
+		!strings.Contains(out, "Active builds: 2") || strings.Count(out, "running") != 2 || strings.Contains(out, "failed") {
+		t.Fatalf("snapshot: %q, %v", out, err)
+	}
+	out, err = run(path, "status", "-b", "second")
+	if err != nil || strings.Contains(out, "first") || !strings.Contains(out, "Active builds: 1") || !strings.Contains(out, "#2") {
+		t.Fatalf("filtered: %q, %v", out, err)
+	}
+}
 
 func openStore(t testing.TB) *history.Store {
 	t.Helper()

@@ -17,6 +17,7 @@ func TestCommandArguments(t *testing.T) {
 	}{
 		{[]string{"-b", "linux-builder"}, []string{"cargo", "test", "--release", "--", "--nocapture"}},
 		{[]string{"run", "--builder", "linux-builder", "--"}, []string{"builders", "--help", "", "two words", "a'b"}},
+		{[]string{"run", "--builder", "linux-builder", "--"}, []string{"status", "--short"}},
 		{[]string{"-b", "linux-builder", "run"}, []string{"go", "test", "--builder", "other", "--version", "--json"}},
 	} {
 		root := New("dev")

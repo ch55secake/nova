@@ -18,7 +18,8 @@ func sessionsCommand(builder *string) *cobra.Command {
 	var f history.Filter
 	var live bool
 	cmd := &cobra.Command{
-		Use: "sessions", Short: "Show active and recently observed agent sessions", Args: cobra.NoArgs,
+		Use: "sessions", Short: "Show active builds and recent session activity", Args: cobra.NoArgs,
+		Example: "  nova sessions --live\n  nova sessions --since 1h",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f.Builder = *builder
 			d := output(cmd)
@@ -30,9 +31,9 @@ func sessionsCommand(builder *string) *cobra.Command {
 			for {
 				events, err := history.Observations(f, live)
 				if err != nil {
-					return err
+					return fmt.Errorf("read session activity: %w", err)
 				}
-				if err := d.sessions(events); err != nil || !watch {
+				if err := d.sessions(events, live); err != nil || !watch {
 					return err
 				}
 				if _, err := fmt.Fprint(cmd.OutOrStdout(), "\033[H\033[J", frame.String()); err != nil {
@@ -49,15 +50,17 @@ func sessionsCommand(builder *string) *cobra.Command {
 	}
 	sinceFlag(cmd, &f)
 	cmd.Flags().BoolVar(&live, "live", false, "show active builds only; refresh every second on a terminal")
-	cmd.Flags().IntVarP(&f.Limit, "limit", "n", 100, "maximum number of matching observations to consider")
-	cmd.Flags().StringVar(&f.Project, "project", "", "filter by project directory name")
+	cmd.Flags().IntVarP(&f.Limit, "limit", "n", 100, "consider at most `N` matching observations")
+	cmd.Flags().StringVar(&f.Project, "project", "", "filter by project directory `NAME`")
 	return cmd
 }
 
-func (d display) sessions(events []history.Observation) error {
+func (d display) sessions(events []history.Observation, live bool) error {
 	if len(events) == 0 {
-		_, err := fmt.Fprintln(d.out, "No matching session activity.")
-		return err
+		if live {
+			return d.line("No active builds.")
+		}
+		return d.line("No matching session activity.")
 	}
 	// Keep concurrent builds visible. An incidental local tool query should
 	// never hide the last remote result from the same checkout.
@@ -84,23 +87,23 @@ func (d display) sessions(events []history.Observation) error {
 		if d.width > 0 {
 			project = ansi.Truncate(project, 16, "…")
 		}
-		row := []string{e.Session, project, d.status(e.Status), builder, ref}
-		if d.width == 0 || d.width >= 90 {
-			row = append(row, queue, execution)
+		if live && d.width > 0 {
+			rows = append(rows, []string{ref, d.status(e.Status), builder, project, duration(e.Total), e.Session, queue, execution})
+		} else {
+			rows = append(rows, []string{e.Session, project, d.status(e.Status), builder, ref, queue, execution, e.Started.Format("01-02 15:04")})
 		}
-		rows = append(rows, append(row, e.Started.Format("01-02 15:04")))
 	}
-	header := []string{"Session", "Worktree", "Status", "Builder", "Build/tool"}
-	if d.width == 0 || d.width >= 90 {
-		header = append(header, "Queue", "Execution")
+	if live && d.width > 0 {
+		header := []string{"Build", "Status", "Builder", "Worktree", "Elapsed", "Session", "Queue", "Execution"}
+		return d.table(header, rows, "Queue", "Execution", "Session", "Worktree", "Elapsed")
 	}
-	return d.table(append(header, "Started"), rows)
+	header := []string{"Session", "Worktree", "Status", "Builder", "Build/tool", "Queue", "Execution", "Started"}
+	return d.table(header, rows, "Queue", "Execution", "Started", "Worktree", "Builder")
 }
 
 func (d display) sessionStats(events []history.Observation) error {
 	if len(events) == 0 {
-		_, err := fmt.Fprintln(d.out, "No matching session activity.")
-		return err
+		return d.line("No matching session activity.")
 	}
 	type summary struct {
 		session          string
@@ -140,7 +143,7 @@ func (d display) sessionStats(events []history.Observation) error {
 				totals = append(totals, fmt.Sprintf("%d %s", n, d.status(status)))
 			}
 		}
-		if _, err := fmt.Fprintf(d.out, "%s  %s\n", d.heading(s.session), strings.Join(totals, ", ")); err != nil {
+		if err := d.line(d.heading(s.session) + "  " + strings.Join(totals, ", ")); err != nil {
 			return err
 		}
 		var metrics []string
@@ -153,7 +156,7 @@ func (d display) sessionStats(events []history.Observation) error {
 			metrics = append(metrics, fmt.Sprintf("Artifact cache %d/%d hits", s.hits, s.probes))
 		}
 		if len(metrics) > 0 {
-			if _, err := fmt.Fprintln(d.out, "  "+strings.Join(metrics, "  ")); err != nil {
+			if err := d.line("  " + strings.Join(metrics, "  ")); err != nil {
 				return err
 			}
 		}

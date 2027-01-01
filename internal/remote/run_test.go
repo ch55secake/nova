@@ -92,13 +92,21 @@ func TestExecution(t *testing.T) {
 		var diagnostics, workload bytes.Buffer
 		client.Stderr = &diagnostics
 		req := worker.Request{
-			Protocol: worker.Protocol, MaxJobs: 1, Argv: []string{"./does-not-exist"},
+			Protocol: worker.Protocol, MaxJobs: 1,
 			Source: workspace.Manifest{ID: strings.Repeat("b", 64), Dir: "."},
 		}
-		r := &build.Run{Started: time.Now(), Root: t.TempDir()}
-		code, err := client.schedule(t.Context(), d, req, r, Streams{&workload, &workload}, nil)
-		if err != nil || code != 127 || workload.Len() != 0 || !strings.Contains(diagnostics.String(), "start command") {
-			t.Fatalf("exit %d, %v, output %q, diagnostics %q", code, err, workload.String(), diagnostics.String())
+		for _, tc := range []struct {
+			executable string
+			wantHelp   bool
+		}{{"./does-not-exist", false}, {"nova-test-missing-program", true}} {
+			diagnostics.Reset()
+			req.Argv = []string{tc.executable}
+			r := &build.Run{Started: time.Now(), Root: t.TempDir()}
+			code, err := client.schedule(t.Context(), d, req, r, Streams{&workload, &workload}, nil)
+			if err != nil || code != 127 || workload.Len() != 0 || !strings.Contains(diagnostics.String(), "start command") ||
+				!strings.Contains(diagnostics.String(), tc.executable) || strings.Contains(diagnostics.String(), "nova --help") != tc.wantHelp {
+				t.Fatalf("exit %d, %v, output %q, diagnostics %q", code, err, workload.String(), diagnostics.String())
+			}
 		}
 	})
 

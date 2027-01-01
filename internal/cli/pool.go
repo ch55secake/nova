@@ -355,7 +355,13 @@ func (p pool) manage(ctx context.Context, action string, out io.Writer) error {
 				status = "warm"
 			}
 		}
-		_, err = fmt.Fprintf(out, "%s: %s  %s  %s  expires %s\n", p.provider, status, s.ID, s.Host, s.Expires.Format(time.RFC3339))
-		return err
+		d := displayFor(out)
+		d.field("Provider", p.provider)
+		d.field("Status", d.status(status))
+		d.field("Lease", s.ID)
+		if s.Host != "" {
+			d.field("Host", s.Host)
+		}
+		return d.writeField("Expires", s.Expires.Format(time.RFC3339))
 	})
 }

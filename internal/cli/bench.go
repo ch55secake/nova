@@ -17,9 +17,15 @@ type resolver func() (string, config.Builder, error)
 
 func benchCommand(resolve resolver, c *config.Config) *cobra.Command {
 	var b build.Benchmark
-	cmd := &cobra.Command{Use: "bench --edit FILE [flags] -- command [args...]", Short: "Compare cold, warm and single-edit builds", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if b.Count < 1 || b.Edit == "" || strings.TrimSpace(b.Probe) == "" || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(b.TargetEnv) {
-			return fmt.Errorf("provide --edit FILE, --toolchain COMMAND, a positive --count and a valid --target-env")
+	cmd := &cobra.Command{Use: "bench [flags] -- command [args...]", Short: "Compare cold, warm and single-edit builds", Args: commandArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		if b.Edit == "" || strings.TrimSpace(b.Probe) == "" || b.TargetEnv == "" {
+			return fmt.Errorf("bench requires --edit FILE, --toolchain COMMAND and --target-env NAME; run nova bench --help")
+		}
+		if b.Count < 1 {
+			return fmt.Errorf("--count must be positive")
+		}
+		if !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(b.TargetEnv) {
+			return fmt.Errorf("--target-env must be an environment variable name, e.g. CARGO_TARGET_DIR")
 		}
 		name, primary, err := resolve()
 		if err != nil {
@@ -47,18 +53,23 @@ func benchCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		cmd.PrintErrf("#%d %s %s %q · %s\nqueue %s  sync %s  execution %s  total %s\n", r.ID, r.Builder, r.Platform, args, r.Bench.Toolchain, duration(r.Queue), duration(r.Sync), duration(r.Execution), duration(r.Total))
+		d := displayFor(cmd.ErrOrStderr())
+		d.message("benchmark #%d on %s (%s)", r.ID, r.Builder, r.Platform)
+		d.field("Command", commandLine(args))
+		d.field("Toolchain", strings.TrimSpace(r.Bench.Toolchain))
+		d.field("Total", fmt.Sprintf("%s (queue %s, sync %s, run %s)", duration(r.Total), duration(r.Queue), duration(r.Sync), duration(r.Execution)))
 		for i, label := range []string{"cold", "warm", "single-edit"} {
 			s := r.Bench.Samples[i]
 			slices.Sort(s)
-			cmd.PrintErrf("%s  n=%d  median %s  range %s–%s%s\n", label, len(s), duration(median(s)), duration(s[0]), duration(s[len(s)-1]), regression(s, prev[i]))
+			d.field(label, fmt.Sprintf("median %s, range %s–%s (n=%d)%s", duration(median(s)), duration(s[0]), duration(s[len(s)-1]), len(s), regression(s, prev[i])))
 		}
 		return nil
 	}}
-	cmd.Flags().IntVar(&b.Count, "count", 3, "complete rounds")
-	cmd.Flags().StringVar(&b.Edit, "edit", "", "project-relative source file to append a newline to remotely")
-	cmd.Flags().StringVar(&b.Probe, "toolchain", "", "builder shell command reporting toolchain versions (required)")
-	cmd.Flags().StringVar(&b.TargetEnv, "target-env", "", "environment variable controlling the build output directory (required)")
+	cmd.Example = "  nova bench --edit src/main.rs --toolchain 'rustc -V' --target-env CARGO_TARGET_DIR -- cargo build"
+	cmd.Flags().IntVar(&b.Count, "count", 3, "run `N` complete rounds")
+	cmd.Flags().StringVar(&b.Edit, "edit", "", "append a newline to project-relative `FILE` remotely (required)")
+	cmd.Flags().StringVar(&b.Probe, "toolchain", "", "shell `COMMAND` reporting toolchain versions (required)")
+	cmd.Flags().StringVar(&b.TargetEnv, "target-env", "", "output directory environment variable `NAME` (required)")
 	return cmd
 }
 

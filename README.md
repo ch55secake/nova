@@ -19,8 +19,13 @@ You'll need Git and rsync on both machines and non-interactive SSH access.
 ```sh
 brew install ch55secake/tap/nova
 nova builders add mac-builder
+nova status
 nova doctor
 ```
+
+`nova status` shows routing for this worktree, your registered builders and
+active builds started on this machine. It reads local state. `nova doctor`
+checks SSH and tools on the selected builder.
 
 The first builder becomes the default. From your project directory, prefix
 your command with `nova`. For example, in a checkout of Nova itself:
@@ -88,13 +93,14 @@ nova --compact cargo test
 nova history logs 42
 ```
 
-Put Nova flags before the command. Use `nova run --` when a program's name
-clashes with a Nova command. Nova preserves the exit status and keeps stdout
-and stderr separate. Press **Ctrl+C** to stop the remote process group.
+Put Nova flags before the command. Names that aren't Nova commands run on the
+builder. Use `nova run -- status` to run a program named `status` there.
+Nova preserves the exit status and keeps stdout and stderr separate.
+Press **Ctrl+C** to stop the remote process group.
 
-In a terminal, `nova history` fits the available width. Use `nova history show ID`
-for the full command. Set `NO_COLOR=1` to disable color. Redirected output stays
-plain and unabridged.
+In a terminal, Nova fits tables to the available width and wraps long values.
+Use `nova history show ID` for the full command. Set `NO_COLOR=1` to disable
+color. Redirected output stays plain and unabridged.
 
 Use `nova run --profile -- COMMAND` and `nova history show ID` to inspect
 [tool timings and the declared critical path](docs/profiling.md).

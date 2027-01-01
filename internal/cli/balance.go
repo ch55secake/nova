@@ -182,7 +182,7 @@ func (s schedule) balance(ctx context.Context, cost estimates) decision {
 }
 
 func balanceFlags(cmd *cobra.Command) {
-	cmd.Flags().Duration("capacity-start", 0, "model a hypothetical VM startup time with --timings (observe only)")
+	cmd.Flags().Duration("capacity-start", 0, "model a VM startup `DURATION` with --timings (preview only)")
 	cmd.Flags().Bool("balance", true, "use recent successful timings to balance work")
 	cmd.Flags().Bool("timings", false, "explain scheduling and compare estimated and actual times on stderr")
 }
@@ -232,26 +232,26 @@ func runBatch(cmd *cobra.Command, p *workspace.Project, policy config.Policy, g 
 }
 
 func (d decision) report(out io.Writer, cost estimates, results []shardResult, actual time.Duration) {
-	_, _ = fmt.Fprintf(out, "schedule: %s", d.reason)
+	diag := displayFor(out)
+	summary := d.reason
 	if d.predicted.wall > 0 {
-		_, _ = fmt.Fprintf(out, "; baseline %s, estimated %s", duration(d.original), duration(d.predicted.wall))
+		summary += fmt.Sprintf("; baseline %s, estimated %s", duration(d.original), duration(d.predicted.wall))
 	}
-	_, _ = fmt.Fprintf(out, "; actual %s\n", duration(actual))
+	diag.message("schedule: %s; actual %s", summary, duration(actual))
 	for _, i := range d.order {
 		r := results[i].run
 		if r.Builder == "" {
 			continue
 		}
-		_, _ = fmt.Fprintf(out, "  item %d %s", i+1, r.Builder)
+		estimate := "no estimate"
 		if cost != nil && cost[i][r.Builder].Samples > 0 {
 			e := cost[i][r.Builder]
+			estimate = fmt.Sprintf("estimated %s (run %s, n=%d)", duration(e.Total), duration(e.Execution), e.Samples)
 			if e.Linked {
-				_, _ = fmt.Fprint(out, " linked-worktree")
+				estimate += " from linked-worktree history"
 			}
-			_, _ = fmt.Fprintf(out, " estimated %s (execution %s, n=%d)", duration(e.Total), duration(e.Execution), e.Samples)
-		} else {
-			_, _ = fmt.Fprint(out, " estimate unknown")
 		}
-		_, _ = fmt.Fprintf(out, " actual %s (queue %s, sync %s, execution %s, retrieval %s)\n", duration(r.Total), duration(r.Queue), duration(r.Sync), duration(r.Execution), duration(r.Retrieval))
+		diag.field(fmt.Sprintf("Item %d", i+1), fmt.Sprintf("%s: %s; actual %s (queue %s, sync %s, run %s, retrieval %s)",
+			r.Builder, estimate, duration(r.Total), duration(r.Queue), duration(r.Sync), duration(r.Execution), duration(r.Retrieval)))
 	}
 }

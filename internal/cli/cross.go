@@ -31,7 +31,7 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 	var provider string
 	cmd := &cobra.Command{
 		Use:     "cross --bin NAME [flags]",
-		Short:   "Cross-compile a Rust binary for macOS and retrieve the Mach-O executable",
+		Short:   "Cross-compile and retrieve a Rust binary for macOS",
 		Args:    cobra.NoArgs,
 		Example: "  nova cross --provision boat --bin hello --setup --release",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -48,18 +48,18 @@ func crossCommand(resolve resolver, c *config.Config, selected *string, opts *ru
 		},
 	}
 	f := cmd.Flags()
-	f.UintVarP(&cross.jobs, "jobs", "j", 0, "parallel Cargo jobs on the builder (zero uses the Cargo default)")
-	f.StringVar(&cross.bin, "bin", "", "Cargo binary name (required)")
-	f.StringVarP(&cross.pkg, "package", "p", "", "Cargo workspace package")
-	f.StringVar(&cross.target, "target", "aarch64-apple-darwin", "Rust target (aarch64-apple-darwin or x86_64-apple-darwin)")
+	f.UintVarP(&cross.jobs, "jobs", "j", 0, "run `N` parallel Cargo jobs (zero uses the Cargo default)")
+	f.StringVar(&cross.bin, "bin", "", "Cargo binary `NAME` (required)")
+	f.StringVarP(&cross.pkg, "package", "p", "", "Cargo workspace package `NAME`")
+	f.StringVar(&cross.target, "target", "aarch64-apple-darwin", "Rust `TARGET` (aarch64-apple-darwin or x86_64-apple-darwin)")
 	f.BoolVar(&cross.release, "release", false, "build the release profile")
 	f.BoolVar(&cross.setup, "setup", false, "add the target via rustup and fetch Zig and cargo-zigbuild via uv on the builder")
 	f.BoolVar(&cross.nix, "nix", false, "use the project's Nix development shell on the builder")
-	f.StringVar(&cross.sdkRoot, "sdk-root", "", "absolute macOS SDK directory on the builder")
-	f.StringVar(&cross.minimum, "macos-min", "", "minimum macOS version, for example 13.0")
-	f.StringVar(&cross.packager, "package-with", "", "absolute path of a local executable to receive the downloaded binary path")
-	f.StringVar(&provider, "provision", "", "lease a temporary SSH builder from a user-configured provider")
-	f.StringVar(&opts.platform, "platform", "", "required builder OS/architecture")
+	f.StringVar(&cross.sdkRoot, "sdk-root", "", "absolute macOS SDK `PATH` on the builder")
+	f.StringVar(&cross.minimum, "macos-min", "", "minimum macOS `VERSION`, e.g. 13.0")
+	f.StringVar(&cross.packager, "package-with", "", "run local executable at absolute `PATH` with the downloaded binary")
+	f.StringVar(&provider, "provision", "", "lease a temporary builder from `PROVIDER`")
+	f.StringVar(&opts.platform, "platform", "", "require builder `OS/ARCH`, e.g. linux/amd64")
 	f.BoolVar(&opts.json, "json", false, "stream newline-delimited JSON build events on stdout")
 	f.Bool("sccache", false, "use the builder's sccache for Rust dependencies when available")
 	cmd.MarkFlagsMutuallyExclusive("setup", "nix")

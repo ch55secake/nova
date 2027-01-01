@@ -19,7 +19,7 @@ import (
 func bisectCommand(resolve resolver, c *config.Config) *cobra.Command {
 	var good, bad string
 	var attempts, badExit int
-	cmd := &cobra.Command{Use: "bisect --good REV --bad REV -- command [args...]", Short: "Find the first consistently failing first-parent commit", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "bisect [flags] --good REV --bad REV -- command [args...]", Short: "Find the first consistently failing first-parent commit", Args: commandArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		if good == "" || bad == "" || attempts < 2 || badExit < 1 || badExit >= 125 {
 			return fmt.Errorf("supply --good and --bad, at least two attempts and a --bad-exit from 1 to 124")
 		}
@@ -36,7 +36,9 @@ func bisectCommand(resolve resolver, c *config.Config) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		cmd.PrintErrf("bisect %s..%s  %q  bad exit %d\n", revs[0], revs[len(revs)-1], args, badExit)
+		diag := displayFor(cmd.ErrOrStderr())
+		diag.message("bisect %s..%s (failure exit %d)", revs[0], revs[len(revs)-1], badExit)
+		diag.field("Command", commandLine(args))
 		var batch remote.Batch
 		defer batch.Close()
 		first, err := findRegression(revs, attempts, badExit, func(rev string) (int, error) {
@@ -65,19 +67,20 @@ func bisectCommand(resolve resolver, c *config.Config) *cobra.Command {
 			name = r.Builder
 			builder = c.Builders[name]
 			builder.Fallback = ""
-			cmd.PrintErrf("%s  #%d  %s %s  exit %d\n", rev, r.ID, name, r.Platform, *r.ExitCode)
+			diag.message("%s: exit %d on %s (%s, #%d)", rev, *r.ExitCode, name, r.Platform, r.ID)
 			return *r.ExitCode, nil
 		})
 		if err != nil {
 			return err
 		}
-		cmd.PrintErrf("first bad commit: %s\n", first)
+		diag.message("first bad commit: %s", first)
 		return nil
 	}}
-	cmd.Flags().StringVar(&good, "good", "", "known passing revision")
-	cmd.Flags().StringVar(&bad, "bad", "", "known failing revision")
-	cmd.Flags().IntVar(&attempts, "attempts", 2, "consistent results required per revision")
-	cmd.Flags().IntVar(&badExit, "bad-exit", 1, "expected failure status, e.g. 101 for Cargo")
+	cmd.Example = "  nova bisect --good HEAD~10 --bad HEAD -- go test ./..."
+	cmd.Flags().StringVar(&good, "good", "", "known passing revision `REV`")
+	cmd.Flags().StringVar(&bad, "bad", "", "known failing revision `REV`")
+	cmd.Flags().IntVar(&attempts, "attempts", 2, "require `N` consistent results per revision")
+	cmd.Flags().IntVar(&badExit, "bad-exit", 1, "expected failure exit `CODE`, e.g. 101 for Cargo")
 	return cmd
 }
 

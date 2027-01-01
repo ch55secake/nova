@@ -749,6 +749,8 @@ No extra tools, configuration or persistent chunk cache are needed.
 ## Agent sessions
 
 ```sh
+nova status                           # routing, builders and active builds
+nova status -b mac-builder            # snapshot for one registered builder
 nova sessions                         # recent activity by session and worktree
 nova sessions --live                   # active builds, refreshed every second
 nova stats --sessions --project app    # aggregate outcomes and timings
@@ -757,6 +759,10 @@ nova sessions --since 2h
 nova stats --sessions --since 2026-12-16
 nova history --since 2026-12-16T09:00:00Z
 ```
+
+`nova status` reads local settings and active builds across worktrees, without
+contacting builders. Outside a Git worktree it still shows builders and active
+builds. Use `nova doctor` for a live SSH and tool check.
 
 Nova groups observations by a short hash of the OpenCode session or Codex
 thread ID, independent of the checkout. The original identifier is not saved.

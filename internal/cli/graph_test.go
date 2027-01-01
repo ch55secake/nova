@@ -204,7 +204,8 @@ func TestGraphLinkedSnapshot(t *testing.T) {
 	write("untracked", "new")
 	write("nova.graph.toml", diamond)
 	out, err := run(filepath.Join(root, "config.toml"), "graph", "--explain")
-	if err != nil || !strings.HasPrefix(out, "seed:") || !strings.Contains(out, "after [a b]") {
+	if err != nil || !strings.HasPrefix(out, "seed:") || !strings.Contains(out, "After: a, b") ||
+		!strings.Contains(out, "Inputs: out/a out/b") || strings.Contains(out, "[]") {
 		t.Fatalf("offline: %q %v", out, err)
 	}
 	p, err := workspace.Scan(t.Context(), filepath.Join(root, "linked"))

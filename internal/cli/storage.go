@@ -15,6 +15,7 @@ func storageCommand(resolve resolver, gc bool) *cobra.Command {
 	cmd := &cobra.Command{Use: "storage", Short: "Inspect builder workspace usage and free space", Args: cobra.NoArgs}
 	if gc {
 		cmd.Use = "gc"
+		cmd.Example = "  nova gc\n  nova gc --apply"
 		cmd.Short = "Preview or apply oldest-first workspace cleanup on one builder"
 		cmd.Flags().BoolVar(&req.Apply, "apply", false, "delete the selected idle workspaces")
 		cmd.Flags().BoolVar(&req.All, "all", false, "select all idle workspaces instead of applying policy limits")
@@ -45,17 +46,17 @@ func storageCommand(resolve resolver, gc bool) *cobra.Command {
 		}
 		var report worker.StorageReport
 		if err := json.Unmarshal(out, &report); err != nil {
-			return err
+			return fmt.Errorf("decode storage report from %s: %w", name, err)
 		}
 		d := output(cmd)
 		d.field("Builder", name)
-		d.field("Free", space(report.Free))
-		d.field("Workspaces", space(report.Used))
+		d.field("Free", d.size(report.Free))
+		d.field("Workspaces", d.size(report.Used))
 		if b.Storage.MaxGiB > 0 {
-			d.field("Workspace budget", space(b.Storage.MaxGiB<<30))
+			d.field("Workspace budget", d.size(b.Storage.MaxGiB<<30))
 		}
 		if b.Storage.FreeGiB > 0 {
-			d.field("Minimum free", space(b.Storage.FreeGiB<<30))
+			d.field("Minimum free", d.size(b.Storage.FreeGiB<<30))
 		}
 		var rows [][]string
 		var selected int64
@@ -77,23 +78,25 @@ func storageCommand(resolve resolver, gc bool) *cobra.Command {
 			if gc && !item.Evict {
 				continue
 			}
-			rows = append(rows, []string{item.ID[:12] + item.ID[64:], space(item.Used), item.Last.Local().Format("2006-01-02 15:04"), status})
+			rows = append(rows, []string{item.ID[:12] + item.ID[64:], d.size(item.Used), item.Last.Local().Format("2006-01-02 15:04"), d.status(status)})
 		}
 		if gc {
-			label := "Dry run (use --apply)"
+			label := "Would remove"
 			if req.Apply {
 				label = "Removed"
 			}
-			d.field(label, fmt.Sprintf("%d workspaces, %s", len(rows), space(selected)))
+			d.field(label, count(int64(len(rows)), "workspace")+", "+d.size(selected))
+			if !req.Apply && len(rows) > 0 {
+				d.field("Dry run", "add --apply to remove these workspaces")
+			}
 		}
 		if len(rows) == 0 {
+			if !gc {
+				return d.line("No workspaces found.")
+			}
 			return nil
 		}
-		return d.table([]string{"Workspace", "Size", "Last sync", "Status"}, rows)
+		return d.table([]string{"Workspace", "Size", "Last sync", "Status"}, rows, "Last sync")
 	}
 	return cmd
-}
-
-func space(n int64) string {
-	return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30))
 }

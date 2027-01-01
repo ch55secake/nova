@@ -142,7 +142,8 @@ exec /bin/sh -c "$8"`,
 	if _, err := run(path, "builders", "add", "linux-box", "--fallback", "linux-builder"); err == nil {
 		t.Fatal("accepted overlapping fallback route")
 	}
-	if out, err := run(path, "doctor"); err != nil || !strings.Contains(out, "Linux x86_64") {
+	if out, err := run(path, "doctor"); err != nil || !strings.Contains(out, "Builder: linux-box (reachable)") ||
+		!strings.Contains(out, "Platform: Linux x86_64") || !strings.Contains(out, "cargo: not found (optional)") {
 		t.Fatalf("probe: %q, %v", out, err)
 	}
 	if err := os.Remove(filepath.Join(dir, "rsync")); err != nil {
@@ -150,5 +151,24 @@ exec /bin/sh -c "$8"`,
 	}
 	if out, err := run(path, "builders", "test", "linux-builder"); err == nil || !strings.Contains(out, "rsync missing") {
 		t.Fatalf("missing tool: %q, %v", out, err)
+	}
+}
+
+func TestUsageHints(t *testing.T) {
+	dir, _ := testHome(t)
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"providers", "statuz"}, "nova providers status --help"},
+		{[]string{"builders", "unknown"}, "nova builders --help"},
+		{[]string{"builders", "show"}, "nova builders show NAME"},
+		{[]string{"history", "show"}, "nova history show ID"},
+		{[]string{"sessions", "--missing"}, "nova sessions --help"},
+	} {
+		out, err := run(filepath.Join(dir, "config.toml"), tc.args...)
+		if err == nil || !strings.Contains(err.Error(), tc.hint) || out != "" {
+			t.Errorf("%v: got %q, %v; want an error pointing to %s", tc.args, out, err, tc.hint)
+		}
 	}
 }

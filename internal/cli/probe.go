@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ch55secake/nova/internal/config"
@@ -12,17 +13,20 @@ import (
 
 const diagnostics = `
 set -e
-uname -sm
+platform=$(uname -sm)
+printf 'Platform\t%s\n' "$platform"
 for tool in git rsync; do
   if ! command -v "$tool" >/dev/null; then
-    echo "$tool missing from remote PATH" >&2
+    echo "nova: $tool missing from remote PATH; install $tool on the builder" >&2
     exit 1
   fi
   version=$("$tool" --version)
+  printf '%s\t' "$tool"
   printf '%s\n' "$version" | head -n 1
 done
 for tool in go cargo sccache; do
-  command -v "$tool" || echo "$tool not found (optional)"
+  printf '%s\t' "$tool"
+  command -v "$tool" || echo "not found (optional)"
 done
 `
 
@@ -37,15 +41,28 @@ func probe(cmd *cobra.Command, b config.Builder) error {
 	}
 	host := client.Host
 	ssh := client.Command(ctx, diagnostics)
-	if d := output(cmd); d.width > 0 {
-		cmd.Println(d.heading("Checking " + host))
-	}
-	ssh.Stdout = cmd.OutOrStdout()
-	if err := ssh.Run(); err != nil {
+	data, err := ssh.Output()
+	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
 		return fmt.Errorf("check builder %s: %w", host, err)
+	}
+	d := output(cmd)
+	d.field("Builder", host+" ("+d.status("reachable")+")")
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		key, value, ok := strings.Cut(line, "\t")
+		if !ok {
+			if err := d.line(line); err != nil {
+				return err
+			}
+			continue
+		}
+		if key == "git" {
+			key, value = "Git", strings.TrimPrefix(value, "git version ")
+		}
+		d.field(key, value)
 	}
 	return nil
 }
@@ -63,7 +80,8 @@ func deploy(cmd *cobra.Command, builder config.Builder) error {
 		action = "Reused"
 	}
 	out := output(cmd)
-	cmd.Printf("%s %s worker %s on %s\n", out.heading(action), d.Platform, d.Digest[:12], client.Host)
+	out.field("Builder", client.Host)
+	out.field("Worker", fmt.Sprintf("%s %s (%s)", out.heading(action), d.Digest[:12], d.Platform))
 	limit, mode := builder.JobLimit(), "fixed"
 	if limit == 0 {
 		limit, mode = d.Capacity.Jobs(), "auto"
@@ -71,6 +89,6 @@ func deploy(cmd *cobra.Command, builder config.Builder) error {
 			mode += ", memory pressure"
 		}
 	}
-	out.field("Max jobs", fmt.Sprintf("%d (%s, %d CPUs, %.1f GiB RAM)", limit, mode, d.Capacity.CPUs, float64(d.Capacity.Memory)/(1<<30)))
+	out.field("Max jobs", fmt.Sprintf("%d (%s, %s, %.1f GiB RAM)", limit, mode, count(int64(d.Capacity.CPUs), "CPU"), float64(d.Capacity.Memory)/(1<<30)))
 	return nil
 }

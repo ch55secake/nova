@@ -40,7 +40,7 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 			}
 			f, err := os.Open(path)
 			if err != nil {
-				return err
+				return fmt.Errorf("read %s plan: %w; specify a TOML file with --plan PATH", name, err)
 			}
 			defer func() { _ = f.Close() }()
 			in = f
@@ -50,11 +50,7 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 			return err
 		}
 		if explain {
-			if len(g.Serial) > 0 {
-				cmd.Printf("serial: %s\n", commandLine(g.Serial))
-			}
-			g.explain(cmd.OutOrStdout())
-			return nil
+			return g.explain(output(cmd))
 		}
 		if name == "check" {
 			pick, err := planCheck(cmd, p, g, resolve, c, strategy, profile)
@@ -127,20 +123,7 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 			result.err = opts.runCommand(child, h.name, h.builder, config.Builder{}, task.Argv)
 			return result
 		})
-		var failure error
-		for i, r := range results {
-			cmd.PrintErrf("task %s  %s", g.Tasks[i].ID, r.run.Status)
-			if r.run.ID != 0 {
-				cmd.PrintErrf("  %s #%d", r.run.Builder, r.run.ID)
-			}
-			if r.err != nil {
-				cmd.PrintErrf("  %v", r.err)
-				if failure == nil {
-					failure = r.err
-				}
-			}
-			cmd.PrintErrln()
-		}
+		failure := reportResults(cmd, g, results)
 		if err := cmd.Context().Err(); err != nil {
 			return err
 		}
@@ -149,12 +132,13 @@ func graphCommand(name string, resolve resolver, c *config.Config) *cobra.Comman
 		}
 		return remote.PublishGraph(cmd.Context(), p.Root, stage, g.outputs)
 	}}
+	cmd.Example = "  nova " + name + " --explain\n  nova " + name + " --timings"
 	if name == "check" {
 		cmd.Short = "Choose a serial or parallel project check"
-		cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto, serial or parallel")
+		cmd.Flags().StringVar(&strategy, "strategy", "auto", "check `MODE`: auto, serial or parallel")
 	}
 	cmd.Flags().BoolVar(&profile, "profile", false, "record tool spans for each command")
-	cmd.Flags().StringVar(&path, "plan", "", "TOML file (default project "+filename+", - for stdin)")
+	cmd.Flags().StringVar(&path, "plan", "", "read TOML from `PATH` (default "+filename+", - for stdin)")
 	cmd.Flags().BoolVar(&explain, "explain", false, "validate and print task order and placement constraints offline")
 	balanceFlags(cmd)
 	return cmd

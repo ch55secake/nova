@@ -67,25 +67,33 @@ func exportControls() []*cobra.Command {
 		if err != nil {
 			return err
 		}
+		d := output(cmd)
 		if global {
-			cmd.Printf("Global automatic export: %t (include builders: %t)\n", c.Alias != "", c.Builders)
+			if d.width == 0 {
+				cmd.Printf("Global automatic export: %t (include builders: %t)\n", c.Alias != "", c.Builders)
+				return nil
+			}
+			d.field("Global export", c.Alias != "")
+			d.field("Include builders", c.Builders)
 			return nil
 		}
 		if c.Inherited {
 			if c.Alias == "" {
 				c.Alias = name
 			}
-			cmd.Print("Global default · ")
+			d.field("Source", "Global default")
 		}
 		if c.Alias == "" {
-			cmd.Println("Automatic export disabled.")
+			d.field("Automatic export", "disabled")
 		} else {
-			cmd.Printf("Automatic export: %s (include builders: %t, pending: %d)\n", c.Alias, c.Builders, c.Pending)
+			d.field("Automatic export", c.Alias)
+			d.field("Include builders", c.Builders)
+			d.field("Pending uploads", c.Pending)
 		}
 		return nil
 	}
 	enable := &cobra.Command{Use: "enable", Short: "Export future builds from this repository and its worktrees", Args: cobra.NoArgs, RunE: control}
-	enable.Flags().StringVar(&alias, "as", "", "registered Resonance project alias")
+	enable.Flags().StringVar(&alias, "as", "", "registered Resonance project `ALIAS`")
 	enable.Flags().BoolVar(&global, "global", false, "export all Git repositories using primary checkout names as aliases")
 	enable.MarkFlagsMutuallyExclusive("as", "global")
 	enable.Flags().BoolVar(&builders, "include-builders", false, "include registered builder aliases")

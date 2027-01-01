@@ -21,16 +21,20 @@ func compactResult(cmd *cobra.Command, r *build.Run, logs *history.Logs) error {
 	if err != nil {
 		return fmt.Errorf("finish compact output: %w", err)
 	}
-	result := r.Status
+	diag := displayFor(cmd.ErrOrStderr())
+	result := diag.status(r.Status)
 	if r.FailedPhase != "" {
-		result += " at step " + r.FailedPhase
+		result += " while " + r.FailedPhase
 	}
 	if r.ExitCode != nil && *r.ExitCode != 0 {
 		result += fmt.Sprintf(" (exit %d)", *r.ExitCode)
 	}
-	cmd.PrintErrf("nova: %s on %s in %s (queue %s, sync %s, run %s, retrieval %s)\n",
-		result, r.Builder, duration(r.Total), duration(r.Queue), duration(r.Sync), duration(r.Execution), duration(r.Retrieval))
-	cmd.PrintErrf("nova: full output: nova history logs %d\n", r.ID)
+	timings := fmt.Sprintf("queue %s, sync %s, run %s", duration(r.Queue), duration(r.Sync), duration(r.Execution))
+	if r.Retrieval > 0 {
+		timings += ", retrieval " + duration(r.Retrieval)
+	}
+	diag.message("%s on %s in %s (%s)", result, r.Builder, duration(r.Total), timings)
+	diag.message("full output: nova history logs %d", r.ID)
 	return nil
 }
 

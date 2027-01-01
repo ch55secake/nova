@@ -60,8 +60,8 @@ func statsCommand(builder *string) *cobra.Command {
 	cmd.Flags().BoolVar(&sessions, "sessions", false, "group observed builds and local decisions by agent session")
 	cmd.Flags().BoolVar(&autoscaling, "autoscaling", false, "show queue pressure and provider usage")
 	cmd.MarkFlagsMutuallyExclusive("sessions", "autoscaling")
-	cmd.Flags().StringVar(&filter.Project, "project", "", "filter by project directory name")
-	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 100, "maximum number of matching builds across all builders")
+	cmd.Flags().StringVar(&filter.Project, "project", "", "filter by project directory `NAME`")
+	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 100, "consider at most `N` matching builds across builders")
 	return cmd
 }
 
@@ -94,7 +94,7 @@ func (d display) builderStats(name string, runs []build.Run) error {
 	for _, status := range slices.Sorted(maps.Keys(counts)) {
 		outcomes = append(outcomes, fmt.Sprintf("%d %s", counts[status], d.status(status)))
 	}
-	if _, err := fmt.Fprintf(d.out, "%s  %s\n", d.heading(name), strings.Join(outcomes, ", ")); err != nil || len(total) == 0 {
+	if err := d.line(d.heading(name) + "  " + strings.Join(outcomes, ", ")); err != nil || len(total) == 0 {
 		return err
 	}
 
@@ -114,16 +114,15 @@ func (d display) builderStats(name string, runs []build.Run) error {
 		// Nearest-rank p95, including the maximum for small samples.
 		rows = append(rows, []string{phase.name, strconv.Itoa(n), duration(median(sorted)), duration(sorted[n-1-n/20])})
 	}
-	if err := d.table([]string{"Phase", "Runs", "Median", "P95"}, rows); err != nil {
+	if err := d.table([]string{"Phase", "Runs", "Median", "P95"}, rows, "P95"); err != nil {
 		return err
 	}
 	if half := len(total) / 2; comparable && half >= 3 {
 		older, newer := total[len(total)-half:], total[:half]
 		slices.Sort(older)
 		slices.Sort(newer)
-		_, err := fmt.Fprintf(d.out, "Median total: %s earlier, %s recent (%d runs each)\n",
-			duration(median(older)), duration(median(newer)), half)
-		return err
+		return d.line(fmt.Sprintf("Median total: %s earlier, %s recent (%d runs each)",
+			duration(median(older)), duration(median(newer)), half))
 	}
 	return nil
 }

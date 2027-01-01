@@ -14,7 +14,8 @@ func exportHistoryCommand() *cobra.Command {
 	var alias string
 	var watch, builders bool
 	cmd := &cobra.Command{
-		Use: "export", Short: "Send selected build timings to Resonance", Args: cobra.NoArgs,
+		Use: "export", Short: "Send selected build timings to Resonance", Args: subcommandArgs,
+		Example: "  nova history export --project app --as my-app\n  nova history export enable --as my-app",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if filter.Project == "" || !resonance.ValidAlias(alias) || filter.Limit < 1 || filter.Limit > 32 {
 				return fmt.Errorf("specify --project NAME, --as ALIAS (1–64 lowercase letters, digits, _ or -, starting with a letter or digit) and --limit 1–32")
@@ -45,7 +46,7 @@ func exportHistoryCommand() *cobra.Command {
 						next[r.ID] = true
 					}
 					if n > 0 || !watch {
-						cmd.Printf("Sent %d spans to Resonance.\n", n)
+						cmd.Printf("Sent %s to Resonance.\n", count(int64(n), "span"))
 					}
 				}
 				sent = next
@@ -62,9 +63,9 @@ func exportHistoryCommand() *cobra.Command {
 	}
 	sinceFlag(cmd, &filter)
 	cmd.AddCommand(exportControls()...)
-	cmd.Flags().StringVar(&filter.Project, "project", "", "exact local project directory name (required)")
-	cmd.Flags().StringVar(&alias, "as", "", "registered Resonance project alias (required)")
-	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "recent history entries to consider (1–32)")
+	cmd.Flags().StringVar(&filter.Project, "project", "", "local project directory `NAME` (required)")
+	cmd.Flags().StringVar(&alias, "as", "", "registered Resonance project `ALIAS` (required)")
+	cmd.Flags().IntVarP(&filter.Limit, "limit", "n", 20, "consider the last `N` entries (1–32)")
 	cmd.Flags().BoolVar(&builders, "include-builders", false, "include builder names that are registered aliases")
 	cmd.Flags().BoolVar(&watch, "watch", false, "continue checking recent history every 30 seconds")
 	return cmd
