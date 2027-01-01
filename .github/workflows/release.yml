@@ -77,6 +77,16 @@ jobs:
               exit 1
             fi
           fi
+      # Go trims entries older than five days when the first worker build
+      # exits. Keep the other targets in the restored cache until they run.
+      - &refresh-go-cache
+        name: refresh-go-cache
+        if: steps.source.outputs.published != 'true'
+        run: |
+          cache=$(go env GOCACHE)
+          if [[ -d "$cache" ]]; then
+            find "$cache" -type f -mtime +3 -exec touch -c {} +
+          fi
       - name: package-and-verify
         if: steps.source.outputs.published != 'true'
         id: package
@@ -112,6 +122,7 @@ jobs:
       - name: rehearse-pr-merge
         run: git switch -C main "$GITHUB_SHA"
       - *source-check
+      - *refresh-go-cache
       - name: package-and-verify
         if: steps.source.outputs.published != 'true'
         env:
