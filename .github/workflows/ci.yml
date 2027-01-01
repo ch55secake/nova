@@ -2,23 +2,78 @@ name: ci
 
 on:
   pull_request:
+  # PR caches are private to that PR. Populate the shared caches on main
+  # alongside release, without making publication wait for a cache fill.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
-jobs:
-  build-and-test:
-    name: build-and-test
-    uses: ch55secake/cheesecake-factory/.github/workflows/go-build.yml@92e4441efa5a11f9c3f704a5ce48cf752cde38de
-    with:
-      build-command: make build
-      test-command: make test
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
-  lint:
-    name: lint
-    uses: ch55secake/cheesecake-factory/.github/workflows/go-lint.yml@92e4441efa5a11f9c3f704a5ce48cf752cde38de
-    with:
-      golangci-lint-version: v2.14.0
+jobs:
+  go:
+    # Keep the three check names required by the main branch ruleset.
+    name: ${{ matrix.group }} / ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: build-and-test, check: build }
+          - { group: build-and-test, check: test }
+          - { group: lint, check: lint }
+    steps:
+      - parallel:
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+            with:
+              persist-credentials: false
+          - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+            id: go
+            with:
+              go-version: '1.26.x'
+              cache: false
+
+      # The cross-build, coverage and lint jobs compile different objects.
+      # A single immutable key lets only the first finisher warm its cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ steps.go.outputs.GOMODCACHE }}
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ matrix.check == 'lint' && '~/.cache/golangci-lint' || '' }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.check }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.check }}-
+      - name: prepare-go-cache
+        if: matrix.check != 'lint'
+        env:
+          GOCACHE: ${{ steps.go.outputs.GOCACHE }}
+        run: |
+          # Keep the first worker from trimming the other targets on older hits.
+          if [[ -d "$GOCACHE" ]]; then
+            find "$GOCACHE" -type f -mtime +3 -exec touch -c {} +
+          fi
+          go mod download
+      - name: build
+        if: matrix.check == 'build'
+        run: make -j2 build
+      - name: test
+        if: matrix.check == 'test'
+        run: |
+          # Match make test: the handshake tests need both embedded workers.
+          make -j2 workers
+          # Go deduplicates matches. Start discovery while the CLI compiles.
+          go test -count=1 -cover ./internal/discovery ./...
+      - if: matrix.check == 'lint'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.14.0
+          args: --timeout=5m
+          # Restore analysis alongside compiler objects for the same Go patch.
+          skip-cache: true
 
   vulnerability-scan:
     name: vulnerability-scan
@@ -27,5 +82,6 @@ jobs:
       go-version-input: '1.26.x'
 
   izanami:
+    if: github.event_name == 'pull_request'
     name: izanami
     uses: ch55secake/cheesecake-factory/.github/workflows/izanami.yml@8792a9604331f9ebb844c4f31473c0e6d5862c25
