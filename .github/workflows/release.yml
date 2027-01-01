@@ -48,10 +48,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - &setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      # Use the runner's Go only to select the exact release compiler. Go
+      # downloads that toolchain as a verified module, so it is cached too.
+      - &select-go
+        name: select-go
+        run: |
+          version=$(GOTOOLCHAIN=local go mod edit -json | jq -er '.Toolchain // "go\(.Go)"')
+          echo "GOTOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - &cache-go
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          go-version-file: go.mod
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: release-${{ runner.os }}-${{ runner.arch }}-${{ env.GOTOOLCHAIN }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: release-${{ runner.os }}-${{ runner.arch }}-${{ env.GOTOOLCHAIN }}-
+      - &install-go
+        name: install-go
+        run: go version
       - run: bash .github/scripts/install-conflux.sh
       - wait: goreleaser
       - &source-check
@@ -116,7 +130,9 @@ jobs:
     steps:
       - *goreleaser
       - *checkout
-      - *setup-go
+      - *select-go
+      - *cache-go
+      - *install-go
       - run: bash .github/scripts/install-conflux.sh
       - wait: goreleaser
       - name: rehearse-pr-merge
